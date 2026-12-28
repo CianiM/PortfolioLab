@@ -1,0 +1,175 @@
+"""Pure state and configuration logic. No Streamlit or network dependencies."""
+from copy import deepcopy
+from datetime import date
+import json
+import math
+import re
+from uuid import uuid4
+from etf_catalog import valid_isin, profile_url, starter_rows, instrument_kind
+
+SCHEMA = "portfolio_lab_config/v1"
+LIMIT = 5
+MAX_ITEMS = 100
+REBALANCES = ["Annuale", "Trimestrale", "Mensile", "Nessuno"]
+SOURCES = ["Yahoo Finance", "CSV in EUR"]
+
+def uid():
+    return uuid4().hex
+
+def new_slot(index):
+    return {"id":uid(), "name":f"Portafoglio {chr(65+index)}", "items":[]}
+
+def new_item(ticker, weight):
+    return {"id":uid(),"ticker":ticker,"weight":float(weight)}
+
+def new_workspace():
+    return {"count":1,"slots":[new_slot(i) for i in range(LIMIT)],"benchmark":""}
+
+def default_settings():
+    return {"start":"2017-01-01","end":date.today().isoformat(),"initial":3000.,
+            "payment":200.,"rebalance":"Annuale","risk_free_pct":0.,"source":SOURCES[0]}
+
+def ticker_ok(ticker):
+    return isinstance(ticker,str) and bool(re.fullmatch(r"\^?[A-Z0-9][A-Z0-9.=-]{0,29}",ticker)) and not valid_isin(ticker)
+
+def item_kind(record):
+    return instrument_kind(record.get("type",""))
+
+def validate_instrument(record, benchmark=False):
+    kind=item_kind(record)
+    if kind not in ({"ETP","STOCK","INDEX"} if benchmark else {"ETP","STOCK"}):
+        raise ValueError("Strumento non supportato qui. Usa ETF/ETC/ETN o azioni; indici solo come benchmark. Obbligazioni singole escluse.")
+
+def add_item(slot,record,weight,registry):
+    validate_instrument(record)
+    ticker=record["ticker"]
+    if not ticker_ok(ticker): raise ValueError("Ticker Yahoo non valido.")
+    if not math.isfinite(float(weight)) or not 0<=float(weight)<=100: raise ValueError("Peso non valido.")
+    if len(slot["items"])>=MAX_ITEMS: raise ValueError("Limite di 100 strumenti per portafoglio.")
+    for item in slot["items"]:
+        existing=registry.get(item["ticker"],{})
+        if item["ticker"]==ticker or (record.get("isin") and record["isin"]==existing.get("isin")):
+            raise ValueError("Strumento già presente: mantieni una sola quotazione per ISIN.")
+    slot["items"].append(new_item(ticker,weight))
+
+def equalize(slot):
+    if not slot["items"]: return
+    base,extra=divmod(10000,len(slot["items"]))
+    for i,item in enumerate(slot["items"]): item["weight"]=(base+(i<extra))/100
+
+def duplicate(workspace,slot_id):
+    slots=workspace["slots"]
+    source=next(s for s in slots[:workspace["count"]] if s["id"]==slot_id)
+    indexes=[i for i,s in enumerate(slots) if s["id"]!=slot_id and not s["items"]]
+    if not indexes: raise ValueError("Nessuna scheda vuota disponibile. Libera prima un portafoglio.")
+    idx=indexes[0]
+    target=slots[idx]
+    names={s["name"].casefold() for s in slots}
+    root=(source["name"][:65] or "Portafoglio")+" (copia)"
+    name=root; n=2
+    while name.casefold() in names:
+        name=f"{root} {n}"; n+=1
+    target["name"]=name
+    target["items"]=[new_item(x["ticker"],x["weight"]) for x in source["items"]]
+    if idx>=workspace["count"]:
+        slots.insert(workspace["count"],slots.pop(idx))
+        workspace["count"]+=1
+
+def materialize(workspace,registry):
+    result={}; errors=[]
+    names=set()
+    for i,slot in enumerate(workspace["slots"][:workspace["count"]],1):
+        name=slot["name"].strip()
+        label=name or f"Portafoglio {i}"
+        if not name or name.casefold() in names: errors.append(f"{label}: assegna un nome non vuoto e univoco.")
+        names.add(name.casefold())
+        if not slot["items"]:
+            errors.append(f"{label}: aggiungi almeno uno strumento."); continue
+        total=sum(x["weight"] for x in slot["items"])
+        if not math.isclose(total,100,abs_tol=.001): errors.append(f"{label}: somma pesi {total:.2f}%, deve essere 100%.")
+        seen=set(); ids=set()
+        for item in slot["items"]:
+            t=item["ticker"]; w=item["weight"]; record=registry.get(t,{})
+            try:
+                if not ticker_ok(t) or not math.isfinite(w) or not 0<=w<=100: raise ValueError("Ticker o peso non valido.")
+                validate_instrument(record)
+                if t in seen or (record.get("isin") and record["isin"] in ids):
+                    raise ValueError("Strumento duplicato.")
+                seen.add(t)
+                if record.get("isin"): ids.add(record["isin"])
+            except ValueError as exc: errors.append(f"{label} / {t}: {exc}")
+        if total>0 and name: result[name]={x["ticker"]:x["weight"]/total for x in slot["items"] if x["weight"]>0}
+    benchmark=workspace["benchmark"]
+    if benchmark:
+        try:
+            if not ticker_ok(benchmark): raise ValueError("Ticker non valido.")
+            validate_instrument(registry.get(benchmark,{}),True)
+        except ValueError as exc: errors.append(f"Benchmark: {exc}")
+    if errors: raise ValueError("\n".join(errors))
+    return result
+
+def dump_config(workspace,registry,settings):
+    tickers={x["ticker"] for s in workspace["slots"] for x in s["items"]}
+    if workspace["benchmark"]: tickers.add(workspace["benchmark"])
+    return json.dumps({"schema":SCHEMA,"workspace":workspace,"instruments":{t:registry[t] for t in sorted(tickers)},
+                       "settings":settings},ensure_ascii=False,indent=2,allow_nan=False).encode("utf-8")
+
+def _number(value,lo,hi):
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not lo<=value<=hi:
+        raise ValueError("Valore numerico fuori intervallo nella configurazione.")
+    return float(value)
+
+def _string(value,maxlen):
+    if not isinstance(value,str) or len(value)>maxlen: raise ValueError("Testo non valido nella configurazione.")
+    return value
+
+def load_config(data):
+    """Validate all fields before modifying any session state; regenerate UI IDs."""
+    if len(data)>1_000_000: raise ValueError("Configurazione troppo grande (massimo 1 MB).")
+    try:
+        obj=json.loads(data)
+        if obj["schema"]!=SCHEMA: raise ValueError("Schema non riconosciuto: usa il JSON configurazione, non il JSON analisi.")
+        w=obj["workspace"]; count=w["count"]
+        if type(count) is not int or not 1<=count<=LIMIT or len(w["slots"])!=LIMIT: raise ValueError("Numero di schede non valido.")
+        registry={r["ticker"]:r for r in starter_rows()}
+        if len(obj["instruments"])>LIMIT*MAX_ITEMS+1: raise ValueError("Troppi strumenti.")
+        for t,r in obj["instruments"].items():
+            if not ticker_ok(t) or r["ticker"]!=t: raise ValueError("Ticker non valido.")
+            isin=_string(r.get("isin","") or "",12)
+            if isin and not valid_isin(isin): raise ValueError(f"{t}: ISIN non valido.")
+            typ=_string(r["type"],40)
+            if item_kind({"type":typ}) not in {"ETP","STOCK","INDEX"}: raise ValueError(f"{t}: tipo non supportato.")
+            known=registry.get(t)
+            if known and (isin and isin!=known["isin"] or item_kind(known)!=item_kind({"type":typ})):
+                raise ValueError(f"{t}: conflitto con il catalogo locale.")
+            registry[t]=known or {"ticker":t,"isin":isin,"name":_string(r.get("name",t),240),
+                "exchange":_string(r.get("exchange","") or "",100),"currency":_string(r.get("currency","") or "",12),
+                "type":typ,"identity_source":"Import configurazione (dati dichiarati)",
+                "identity_status":"Identità importata, non riconvalidata","confirmed":False,
+                "justetf_url":profile_url(isin) if isin and item_kind({"type":typ})=="ETP" else ""}
+        out=new_workspace(); out["count"]=count
+        for dest,s in zip(out["slots"],w["slots"]):
+            dest["name"]=_string(s["name"],80)
+            if not isinstance(s["items"],list) or len(s["items"])>MAX_ITEMS: raise ValueError("Troppi strumenti in una scheda.")
+            for x in s["items"]:
+                t=x["ticker"]
+                if t not in obj["instruments"]: raise ValueError(f"{t}: identità mancante.")
+                add_item(dest,registry[t],_number(x["weight"],0,100),registry)
+        b=w["benchmark"]
+        if b:
+            if b not in obj["instruments"]: raise ValueError("Identità benchmark mancante.")
+            validate_instrument(registry[b],True)
+        elif b!="": raise ValueError("Benchmark non valido.")
+        out["benchmark"]=b
+        s=obj["settings"]; settings=default_settings()
+        for k,min_date in [("start",date(1990,1,1)),("end",date(1990,1,2))]:
+            d=date.fromisoformat(s[k])
+            if not min_date<=d<=date.today(): raise ValueError("Data fuori intervallo.")
+            settings[k]=d.isoformat()
+        for k in ("initial","payment"): settings[k]=_number(s[k],0,1e12)
+        settings["risk_free_pct"]=_number(s["risk_free_pct"],-99,100)
+        if s["rebalance"] not in REBALANCES or s["source"] not in SOURCES: raise ValueError("Opzione non valida.")
+        settings.update(rebalance=s["rebalance"],source=s["source"])
+        return out,registry,settings
+    except (KeyError,TypeError,AttributeError,OverflowError) as exc:
+        raise ValueError("Struttura del JSON configurazione non valida.") from exc

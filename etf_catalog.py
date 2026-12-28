@@ -23,6 +23,7 @@ MARKETS = (
     ({"exchCode": "NA"}, "Euronext Amsterdam", ".AS"),
     ({"exchCode": "FP"}, "Euronext Paris", ".PA"),
     ({"exchCode": "LN"}, "London Stock Exchange", ".L"),
+    ({"exchCode": "US"}, "USA", ""),
 )
 
 # Independent, small starter catalogue (not a complete or live justETF feed).
@@ -40,6 +41,13 @@ STARTER = (
     ("IE00B3XXRP09", "VUSA.MI", "Vanguard S&P 500 UCITS ETF (USD) Distributing"),
     ("IE00B53SZB19", "CSNDX.MI", "iShares Nasdaq 100 UCITS ETF (Acc)"),
 )
+
+def instrument_kind(value):
+    kind=str(value or "").strip().upper()
+    if kind in {"ETF","ETP","ETN","ETC","EXCHANGE TRADED FUND","EXCHANGE TRADED PRODUCT"}: return "ETP"
+    if kind in {"EQUITY","STOCK","COMMON STOCK","PREFERRED STOCK","ADR","GDR","REIT","DEPOSITARY RECEIPT"}: return "STOCK"
+    if kind=="INDEX": return "INDEX"
+    return "UNSUPPORTED"
 
 def valid_isin(value: str) -> bool:
     value=str(value).strip().upper()
@@ -101,7 +109,7 @@ def catalogue_search(query: str) -> list[dict]:
 def _openfigi_request(jobs):
     body=json.dumps(jobs).encode("utf-8")
     req=Request(OPENFIGI_API,data=body,headers={"Content-Type":"application/json","Accept":"application/json",
-                                                "User-Agent":"ETF Portfolio Lab/2.1"},method="POST")
+                                                "User-Agent":"ETF Portfolio Lab/3.0"},method="POST")
     with urlopen(req,timeout=10) as response:
         return json.load(response)
 
@@ -115,7 +123,8 @@ def figi_listings(isin: str) -> list[dict]:
     for (_,exchange,suffix), job in zip(MARKETS,response):
         if not isinstance(job,dict): continue
         for row in job.get("data") or []:
-            if row.get("securityType","").upper() not in ("ETP","ETF","ETN","ETC"): continue
+            kind=instrument_kind(row.get("securityType"))
+            if kind not in ("ETP","STOCK"): continue
             raw=str(row.get("ticker") or "").upper()
             # Limit conversion to simple listing tickers; ambiguous aliases
             # are not fabricated. Price availability checked separately.
@@ -124,7 +133,7 @@ def figi_listings(isin: str) -> list[dict]:
                         "exchange":exchange,"currency":"","type":row.get("securityType") or "ETP",
                         "identity_source":"OpenFIGI (mapping per ISIN e mercato)",
                         "identity_status":"ISIN mappato; simbolo Yahoo candidato","confirmed":True,
-                        "justetf_url":profile_url(isin)})
+                        "justetf_url":profile_url(isin) if kind=="ETP" else ""})
     return out
 
 def _yahoo_quotes(query):
@@ -146,7 +155,7 @@ def _from_yahoo(q,requested_isin=None):
             "identity_status":("ISIN restituito dal provider" if explicit else
                 "Candidato da ricerca ISIN; conferma necessaria" if requested_isin else "ISIN non disponibile"),
             "confirmed":bool(explicit),
-            "justetf_url":profile_url(isin) if isin else ""}
+            "justetf_url":profile_url(isin) if isin and instrument_kind(q.get("quoteType"))=="ETP" else ""}
 
 def _priority(item):
     ticker=item["ticker"]
@@ -181,10 +190,8 @@ def discover(query: str) -> tuple[list[dict],list[str],str]:
             warnings.append(f"OpenFIGI non disponibile: {type(exc).__name__}. Puoi usare il catalogo o verificare una quotazione su justETF.")
     try:
         for quote in _yahoo_quotes(q):
-            # Leave other symbol types available for non-ETF benchmarks, but
-            # an ISIN search should only offer relevant exchange-traded funds.
-            if mode=="isin" and quote.get("quoteType") not in ("ETF","MUTUALFUND","ETN","ECN","ETP"):
-                continue
+            kind=instrument_kind(quote.get("quoteType"))
+            if kind not in ({"ETP","STOCK"} if mode=="isin" else {"ETP","STOCK","INDEX"}): continue
             item=_from_yahoo(quote,q if mode=="isin" else None)
             if item: found.append(item)
     except Exception as exc:
@@ -204,13 +211,15 @@ def registry_record(item, user_confirmed=False):
         row["confirmed"]=True
     return row
 
-def manual_listing(isin,ticker):
+def manual_listing(isin,ticker,kind="ETP"):
     isin=isin.strip().upper(); ticker=ticker.strip().upper()
-    if not valid_isin(isin): raise ValueError("ISIN non valido.")
-    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,29}",ticker) or valid_isin(ticker):
+    if isin and not valid_isin(isin): raise ValueError("ISIN non valido.")
+    if kind not in {"ETP","STOCK","INDEX"}: raise ValueError("Tipo non supportato.")
+    if not re.fullmatch(r"\^?[A-Z0-9][A-Z0-9.=-]{0,29}",ticker) or valid_isin(ticker):
         raise ValueError("Inserisci un ticker Yahoo con la borsa corretta, ad es. SWDA.MI.")
     known=next((r for r in starter_rows() if r["ticker"]==ticker),None)
-    if known and known["isin"]!=isin: raise ValueError("Il ticker è associato a un altro ISIN nel catalogo.")
-    return {"isin":isin,"ticker":ticker,"name":ticker,"exchange":"","currency":"","type":"ETP",
-            "identity_source":"Inserimento manuale da scheda ETF","identity_status":"Conferma necessaria",
-            "confirmed":False,"justetf_url":profile_url(isin)}
+    if known and (isin and known["isin"]!=isin or kind!="ETP"): raise ValueError("Il ticker è associato a un altro ISIN nel catalogo.")
+    if known: return known
+    return {"isin":isin,"ticker":ticker,"name":ticker,"exchange":"","currency":"","type":kind,
+            "identity_source":"Inserimento manuale utente","identity_status":"Conferma necessaria",
+            "confirmed":False,"justetf_url":profile_url(isin) if isin and kind=="ETP" else ""}

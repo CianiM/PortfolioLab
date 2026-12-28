@@ -12,7 +12,10 @@ from data_source import yahoo_prices, csv_prices
 from etf_catalog import (discover, starter_rows, valid_isin, parse_query, profile_url,
                          manual_listing, registry_record, JUSTETF_SCREENER)
 
-APP_VERSION = "2.1.0"
+from portfolio_state import (new_workspace, new_item, default_settings, materialize, duplicate, equalize, add_item,
+                             dump_config, load_config, validate_instrument, item_kind, REBALANCES, SOURCES)
+
+APP_VERSION = "3.0.0"
 
 st.set_page_config(page_title="ETF Portfolio Lab",page_icon="📊",layout="wide")
 st.markdown("""
@@ -52,7 +55,7 @@ REL={"cagr_difference":("Δ CAGR","pct"),"final_value_difference":("Δ capitale"
      "beta":("Beta","num"),"alpha_annual_arithmetic":("Alpha ann. aritmetico","pct"),
      "tracking_error":("Tracking error","pct"),"information_ratio":("Information ratio","num"),
      "outperformance_months":("Mesi sopra benchmark","pct")}
-COLORS=["#287CBD","#D18C2F","#1B9A82","#965BC0","#D15B64","#4AA7BC","#7B8E4E","#B06C30"]
+COLORS=["#38BDF8","#F6BD60","#49D6A4","#B89CF5","#F687A0","#4AA7BC","#A3C36A","#E19B70"]
 
 def metric_table(data,defs):
     return pd.DataFrame({name:{label:fmt(m.get(k,np.nan),kind) for k,(label,kind) in defs.items()}
@@ -100,215 +103,258 @@ def zipped_csv(results,bench_name,bench,prices,metadata,params,coverage,warnings
             add("metriche_benchmark.csv",pd.DataFrame([bench.metrics],index=[bench_name]))
     return out.getvalue()
 
-st.title("ETF Portfolio Lab")
-st.caption(f"Versione {APP_VERSION} · Analisi storica in EUR · Nessuna integrazione AI o invio a ChatGPT")
+st.title("Portfolio Lab")
+st.caption(f"Versione {APP_VERSION} · Backtest storico in EUR · Nessuna chiamata AI")
+ss=st.session_state
+if "lab_workspace" not in ss:
+    ss.lab_workspace=new_workspace()
+    ss.lab_settings=default_settings()
+    ss.instrument_registry={r["ticker"]:r for r in starter_rows()}
+    ss.lab_revision=0
+    ss.settings_revision=0
+    ss.search_target=None
+workspace=ss.lab_workspace
+registry=ss.instrument_registry
+settings=ss.lab_settings
+rev=ss.lab_revision
+
+def structural_change():
+    ss.lab_revision+=1
+    ss.search_target=None
+    ss.pop("search_hit",None)
+    ss.pop("listing_check",None)
+    st.rerun()
+
+def set_count():
+    workspace["count"]=ss[f"count_{rev}"]
+    if ss.search_target not in [s["id"] for s in workspace["slots"][:workspace["count"]]]+["benchmark"]:
+        ss.search_target=None
+        ss.pop("search_hit",None)
+
+def save_setting(field,key):
+    v=ss[key]
+    settings[field]=v.isoformat() if isinstance(v,date) else v
+
 with st.sidebar:
     st.header("Simulazione")
-    start=st.date_input("Data iniziale",date(2017,1,1),min_value=date(1990,1,1),max_value=date.today())
-    end=st.date_input("Data finale",date.today(),min_value=date(1990,1,2),max_value=date.today())
-    initial=st.number_input("Capitale iniziale (€)",min_value=0.,value=3000.,step=500.)
-    payment=st.number_input("Rata mensile (€)",min_value=0.,value=200.,step=25.)
-    rebalance=st.selectbox("Ribilanciamento",["Annuale","Trimestrale","Mensile","Nessuno"])
-    risk_free=st.number_input("Tasso privo di rischio annuo (%)",min_value=-99.,max_value=100.,
-                              value=0.,step=.25,help="Usato per Sharpe, Sortino e alpha.")/100
-    source=st.radio("Fonte prezzi",["Yahoo Finance","CSV in EUR"])
+    sr=ss.settings_revision
+    def setting(widget,field,label,**kwargs):
+        key=f"setting_{field}_{sr}"
+        return widget(label,value=settings[field],key=key,on_change=save_setting,args=(field,key),**kwargs)
+    def date_setting(field,label,min_date):
+        key=f"setting_{field}_{sr}"
+        return st.date_input(label,date.fromisoformat(settings[field]),min_value=min_date,max_value=date.today(),
+                             key=key,on_change=save_setting,args=(field,key))
+    def choice_setting(widget,field,label,options):
+        key=f"setting_{field}_{sr}"
+        return widget(label,options,index=options.index(settings[field]),key=key,on_change=save_setting,args=(field,key))
+    start=date_setting("start","Data iniziale",date(1990,1,1))
+    end=date_setting("end","Data finale",date(1990,1,2))
+    initial=setting(st.number_input,"initial","Capitale iniziale (€)",min_value=0.,max_value=1e12,step=500.)
+    payment=setting(st.number_input,"payment","Rata mensile (€)",min_value=0.,max_value=1e12,step=25.)
+    rebalance=choice_setting(st.selectbox,"rebalance","Ribilanciamento",REBALANCES)
+    risk_free=setting(st.number_input,"risk_free_pct","Tasso privo di rischio annuo (%)",min_value=-99.,max_value=100.,
+                      step=.25,help="Usato per Sharpe, Sortino e alpha.")/100
+    source=choice_setting(st.radio,"source","Fonte prezzi",SOURCES)
     upload=None
     if source=="CSV in EUR":
-        upload=st.file_uploader("Prezzi adjusted (CSV)",type=["csv"],
-                                help="Colonna Date (YYYY-MM-DD) e una colonna per ticker. Valori adjusted già in EUR.")
+        upload=st.file_uploader("Prezzi adjusted (CSV)",type=["csv"],key=f"prices_{sr}",
+                               help="Colonna Date (YYYY-MM-DD) e una colonna per ticker. Valori adjusted già in EUR.")
     st.caption("Si usano mesi conclusi e date di quotazione comuni. Prima rata inclusa nel mese d'ingresso.")
 
-if "editor_base" not in st.session_state:
-    st.session_state.editor_base=pd.DataFrame(DEFAULT_ROWS,columns=COLS)
-    st.session_state.editor_version=0
-if "bench_input" not in st.session_state: st.session_state.bench_input=""
-if "instrument_registry" not in st.session_state:
-    st.session_state.instrument_registry={item["ticker"]:item for item in starter_rows()}
-registry=st.session_state.instrument_registry
+st.subheader("Composizione")
+st.selectbox("Numero di portafogli da confrontare",[1,2,3,4,5],index=workspace["count"]-1,key=f"count_{rev}",on_change=set_count)
+st.caption("Configura solo le schede visibili. Riducendo il numero, le altre composizioni restano nella sessione ma non partecipano al backtest.")
+with st.expander("Configurazioni e portafogli di esempio"):
+    st.download_button("Scarica configurazione JSON",dump_config(workspace,registry,settings),
+                       file_name="portfolio_lab_config.json",mime="application/json",key=f"config_download_{rev}")
+    config_upload=st.file_uploader("Importa configurazione JSON",type=["json"],key=f"config_upload_{sr}")
+    if st.button("Carica configurazione",disabled=config_upload is None,key=f"config_import_{sr}"):
+        try:
+            w,r,s=load_config(config_upload.getvalue())
+            ss.lab_workspace=w; ss.instrument_registry=r; ss.lab_settings=s
+            ss.settings_revision+=1
+            ss.pop("run",None); ss.pop("json_export",None)
+            structural_change()
+        except (ValueError,TypeError) as exc: st.error(f"Importazione non riuscita: {exc}")
+    st.caption("Il JSON configurazione include le cinque schede, anche quelle nascoste, benchmark e parametri PAC; non include prezzi né risultati. Per fonte CSV, ricarica il CSV dei prezzi dopo l'importazione.")
+    replace=st.checkbox("Confermo di sostituire le composizioni con gli esempi",key=f"example_confirm_{rev}")
+    if st.button("Carica esempi A/B/C",disabled=not replace,key=f"examples_{rev}"):
+        example=new_workspace(); example["count"]=3
+        names=list(dict.fromkeys(x[0] for x in DEFAULT_ROWS))
+        for slot,name in zip(example["slots"],names):
+            slot["name"]=name
+            slot["items"]=[new_item(t,w) for n,t,w in DEFAULT_ROWS if n==name]
+        example["benchmark"]="SWDA.MI"
+        registry.update({r["ticker"]:r for r in starter_rows()})
+        ss.lab_workspace=example
+        structural_change()
 
+def open_search(target):
+    ss.search_target=target if ss.search_target!=target else None
+    ss.search_epoch=uuid4().hex
+    ss.pop("search_hit",None); ss.pop("listing_check",None)
 
-st.subheader("Costruisci i portafogli")
-st.caption("Aggiungi o elimina righe. Usa lo stesso nome per raggruppare più ETF. Le caselle della tabella servono solo per eliminare righe; per il backtest usa il selettore qui sotto.")
-a,b=st.columns([3,1])
-with b:
-    if st.button("Ripristina esempi",use_container_width=True):
-        st.session_state.editor_base=pd.DataFrame(DEFAULT_ROWS,columns=COLS)
-        st.session_state.editor_version+=1
-        st.rerun()
-with a:
-    st.markdown("**Composizione**")
-edited=st.data_editor(st.session_state.editor_base,hide_index=True,num_rows="dynamic",use_container_width=True,
-                    key=f"positions_{st.session_state.editor_version}",
-                    column_config={"Portafoglio":st.column_config.TextColumn(required=True),
-                                   "Ticker":st.column_config.TextColumn("Ticker (borsa)",required=True,help="Usa la ricerca ISIN qui sotto per individuare una quotazione, es. SWDA.MI"),
-                                   "Peso (%)":st.column_config.NumberColumn(min_value=0,max_value=100,step=.1,format="%.2f",required=True)})
-# Portfolio definitions and actual participation are independent. Changing
-# the selector never deletes anything from the composition table.
-row_names=edited["Portafoglio"].fillna("").astype(str).str.strip()
-portfolio_names=list(dict.fromkeys(n for n in row_names if n))
-old_names=st.session_state.get("known_portfolio_names",[])
-if "active_portfolio_names" not in st.session_state:
-    st.session_state.active_portfolio_names=portfolio_names
-elif old_names!=portfolio_names:
-    previous=st.session_state.active_portfolio_names
-    st.session_state.active_portfolio_names=[n for n in portfolio_names if n in previous or n not in old_names]
-st.session_state.known_portfolio_names=portfolio_names
-active_names=st.multiselect("Portafogli da includere nel backtest",portfolio_names,
-    key="active_portfolio_names",
-    help="Seleziona solo i portafogli da confrontare. Gli altri restano memorizzati nella tabella.")
-st.caption(f"{len(active_names)} selezionati su {len(portfolio_names)} configurati.")
-try:
-    if not active_names: raise ValueError("Seleziona almeno un portafoglio per il backtest.")
-    active_rows=edited.loc[row_names.isin(active_names)]
-    raw_tickers=active_rows["Ticker"].fillna("").astype(str).str.strip().str.upper()
-    if any(valid_isin(t) for t in raw_tickers):
-        raise ValueError("In tabella serve il ticker di quotazione. Risolvi l'ISIN con la ricerca ETF qui sotto e scegli la borsa.")
-    portfolios=parse_portfolios(active_rows)
-    for n,w in portfolios.items():
-        ids=[registry[t]["isin"] for t in w if registry.get(t,{}).get("isin") and registry[t].get("confirmed")]
-        if len(set(ids))!=len(ids):
-            raise ValueError(f"{n}: stesso ISIN presente su più ticker. Mantieni una sola quotazione per ETF.")
-    st.success(f"{len(portfolios)} portafogli validi selezionati · {len(set(t for w in portfolios.values() for t in w))} ticker distinti")
-    valid=True
-except ValueError as exc:
-    st.warning(str(exc)); portfolios={}; valid=False
-
-def fill_catalogue_query():
-    st.session_state.etf_query=st.session_state.catalogue_choice
-
-def register_item(item, user_confirmed):
+def register_item(item,user_confirmed):
     record=registry_record(item,user_confirmed)
     existing=registry.get(record["ticker"])
-    if existing and existing.get("isin") and record.get("isin") and existing["isin"]!=record["isin"]:
-        raise ValueError("Il ticker è già associato a un ISIN diverso. Verifica la scheda prima di continuare.")
-    if not record.get("isin") and existing:
-        record=existing
-    registry[record["ticker"]]=record
+    if existing:
+        if existing.get("isin") and record.get("isin") and existing["isin"]!=record["isin"]:
+            raise ValueError("Il ticker è già associato a un ISIN diverso.")
+        if item_kind(existing)!=item_kind(record): raise ValueError("Tipo di strumento in conflitto con il catalogo.")
+        if not record.get("isin") or (existing.get("confirmed") and not record.get("confirmed")): record=existing
+    return record
 
-with st.expander("Cerca ETF per ISIN, nome o link justETF",expanded=True):
-    st.caption("ISIN identifica lo strumento; scegli poi la borsa/ticker per il prezzo storico. Nessuna classifica o raccomandazione di acquisto.")
-    st.link_button("Apri ricerca ETF su justETF",JUSTETF_SCREENER,help="Consulta lo screener completo nel browser e incolla qui l'ISIN o il link della scheda.")
-    starters=starter_rows()
-    starter_by_isin={r["isin"]:r for r in starters}
-    st.selectbox("Suggerimenti dal catalogo iniziale (10 schede justETF)",[""]+[r["isin"] for r in starters],
-                 format_func=lambda i:f"{i} — {starter_by_isin[i]['name']}" if i else "Scegli un ETF di esempio",
-                 key="catalogue_choice")
-    st.button("Copia ISIN nel campo di ricerca",disabled=not st.session_state.catalogue_choice,on_click=fill_catalogue_query)
-    q=st.text_input("ISIN, nome, ticker o URL justETF",placeholder="Es. IE00B4L5Y983, MSCI World o link scheda",key="etf_query")
-    if st.button("Cerca ETF",disabled=not q.strip(),type="primary"):
-        st.session_state.pop("discovery_result",None)
-        try:
-            with st.spinner("Ricerca delle quotazioni per lo strumento..."):
-                candidates,notes,resolved_isin=lookup(q.strip())
-            st.session_state.discovery_result={"query":q.strip(),"items":candidates,"notes":notes,"isin":resolved_isin,"id":uuid4().hex}
-        except Exception as e:
-            st.error(f"Ricerca non completata: {e}")
-    hit=st.session_state.get("discovery_result")
-    if hit and hit["query"]!=q.strip():
-        st.caption("Hai modificato la ricerca: premi Cerca ETF per aggiornare i risultati.")
-        hit=None
-    if hit:
-        for note in hit["notes"]: st.warning(note)
-        if hit["isin"]:
-            st.link_button(f"Scheda justETF · {hit['isin']}",profile_url(hit["isin"]))
-            with st.expander("Non trovi la quotazione corretta? Aggiungi un ticker manuale"):
-                st.caption("Copia il ticker Yahoo della borsa desiderata dalla scheda. L'associazione sarà dichiarata da te, non verificata dal provider.")
-                manual_ticker=st.text_input("Ticker Yahoo della quotazione",placeholder="Es. VWCE.MI",key=f"manual_ticker_{hit['id']}")
-                if st.button("Aggiungi candidato manuale",disabled=not manual_ticker.strip(),key=f"manual_add_{hit['id']}"):
-                    try:
-                        candidate=manual_listing(hit["isin"],manual_ticker)
-                        if candidate["ticker"] not in [r["ticker"] for r in hit["items"]]:
-                            hit["items"].append(candidate)
-                            st.session_state.discovery_result=hit
-                            st.rerun()
-                        else: st.info("Questa quotazione è già presente nei risultati.")
-                    except ValueError as exc: st.error(str(exc))
-        found=hit["items"]
-        if not found: st.info("Nessuna quotazione disponibile. Puoi usare la scheda justETF e indicare manualmente il ticker Yahoo.")
-        if found:
-            def candidate_label(item):
-                tags=[item["ticker"],item.get("isin") or "ISIN non disponibile",item.get("exchange") or "borsa da verificare"]
-                if item.get("currency"): tags.append(item["currency"])
-                return " · ".join(tags)+" — "+item["name"]
-            chosen=st.selectbox("Seleziona quotazione (preferenza Milano/Europa)",found,format_func=candidate_label,
-                                key=f"listing_{hit['id']}")
-            st.caption(f"{chosen.get('identity_source','')} · {chosen.get('identity_status','')} · la valuta effettiva e la disponibilità storica sono verificate dal provider durante il backtest.")
-            if chosen.get("justetf_url") and chosen["isin"]!=hit["isin"]:
-                st.link_button("Apri profilo ETF su justETF",chosen["justetf_url"])
-            # A mapping result does not guarantee historical Yahoo coverage.
-            # Verification is opt-in and shares the cached price loader used
-            # by the backtest; never silently replace the chosen exchange.
-            quote_check_key=(hit["id"],chosen["ticker"],str(start),str(end))
-            if source=="Yahoo Finance" and st.button("Verifica disponibilità dello storico",key=f"check_{hit['id']}_{chosen['ticker']}"):
+def candidate_label(item):
+    return " · ".join([item["ticker"],item.get("isin") or "ISIN n/d",item.get("exchange") or "borsa da verificare",
+                        item.get("currency") or "valuta da verificare",item.get("name") or item["ticker"]])
+
+def render_search(target,slot=None):
+    if ss.search_target!=target: return
+    is_benchmark=slot is None
+    epoch=ss.search_epoch
+    with st.container(border=True):
+        st.markdown("**Cerca uno strumento**")
+        st.caption("ISIN, nome, ticker o URL della scheda justETF. Scegli poi la quotazione per lo storico.")
+        st.link_button("Catalogo justETF",JUSTETF_SCREENER)
+        starters={r["isin"]:r for r in starter_rows()}
+        picked=st.selectbox("ETF di esempio",[""]+list(starters),
+                            format_func=lambda i:starters[i]["name"] if i else "Seleziona o cerca qui sotto",key=f"starter_{epoch}")
+        def copy_isin(): ss[f"query_{epoch}"]=ss[f"starter_{epoch}"]
+        st.button("Usa ISIN dell'esempio",disabled=not picked,key=f"copy_{epoch}",on_click=copy_isin)
+        query=st.text_input("ISIN, nome, ticker o URL justETF",placeholder="Es. IE00B4L5Y983, AAPL o MSCI World",key=f"query_{epoch}",max_chars=300)
+        if st.button("Cerca strumento",disabled=not query.strip(),type="primary",key=f"search_{epoch}"):
+            ss.pop("search_hit",None)
+            try:
+                with st.spinner("Ricerca delle quotazioni..."):
+                    candidates,notes,isin=lookup(query.strip())
+                ss.search_hit={"query":query.strip(),"items":candidates,"notes":notes,"isin":isin,"id":uuid4().hex}
+            except Exception as exc: st.error(f"Ricerca non completata: {exc}")
+        hit=ss.get("search_hit")
+        if hit and hit["query"]!=query.strip(): hit=None
+        with st.expander("Inserimento manuale del ticker",expanded=False):
+            st.caption("Usa solo ticker della quotazione desiderata. L'identità inserita manualmente non è verificata dal provider.")
+            manual_isin=st.text_input("ISIN (facoltativo)",value=hit["isin"] if hit else "",key=f"manual_isin_{epoch}_{hit['id'] if hit else 'new'}",max_chars=12)
+            mt=st.text_input("Ticker Yahoo",key=f"manual_ticker_{epoch}",placeholder="SWDA.MI o AAPL")
+            kinds=["ETP","STOCK"]+(["INDEX"] if is_benchmark else [])
+            kind=st.selectbox("Tipo",kinds,format_func=lambda x:{"ETP":"ETF / ETC / ETN","STOCK":"Azione","INDEX":"Indice (solo benchmark)"}[x],key=f"manual_kind_{epoch}")
+            if st.button("Aggiungi candidato manuale",disabled=not mt.strip(),key=f"manual_add_{epoch}"):
                 try:
-                    with st.spinner("Controllo prezzi nel periodo selezionato..."):
-                        check_series,check_meta=load_yahoo((chosen["ticker"],),start,end)
-                        check_prices,_,_=align_monthly(check_series,start,end)
-                    st.session_state.listing_check={"key":quote_check_key,"ok":True,"first":str(check_prices.index[0].date()),
-                         "last":str(check_prices.index[-1].date()),"months":len(check_prices),
-                         "currency":check_meta[chosen["ticker"]].get("quote_currency") or "n/d"}
-                except Exception as exc:
-                    st.session_state.listing_check={"key":quote_check_key,"ok":False,"error":str(exc)}
-            check=st.session_state.get("listing_check")
-            failed_check=False
-            if source=="Yahoo Finance" and check and check["key"]==quote_check_key:
-                if check["ok"]:
-                    st.success(f"Storico disponibile: {check['first']} – {check['last']} · {check['months']} chiusure mensili · valuta {check['currency']}")
-                else:
-                    failed_check=True
-                    st.warning(f"Storico non disponibile per questa quotazione nel periodo impostato: {check['error']}. Scegli un'altra borsa per lo stesso ISIN o modifica il periodo.")
-            needs_confirmation=bool(chosen.get("isin") and not chosen.get("confirmed"))
-            user_confirmed=False
-            if needs_confirmation:
-                user_confirmed=st.checkbox("Ho confrontato la scheda e confermo che ISIN e ticker identificano lo stesso strumento e la quotazione desiderata.",
-                                          key=f"confirm_{hit['id']}_{chosen['ticker']}")
-            if not chosen.get("isin"):
-                st.info("Il provider non ha restituito un ISIN. Puoi risalire al codice su justETF oppure continuare con il ticker.")
-            action=st.radio("Destinazione",["Portafoglio","Benchmark"],horizontal=True,key=f"action_{hit['id']}")
-            if action=="Portafoglio":
-                new_label="➕ Crea nuovo portafoglio"
-                target=st.selectbox("Nome portafoglio",portfolio_names+[new_label],key=f"target_{hit['id']}")
-                if target==new_label: target=st.text_input("Nome nuovo",value=f"Portafoglio {len(portfolio_names)+1}",key=f"new_{hit['id']}")
-                weight=st.number_input("Peso da assegnare (%)",0.,100.,10.,step=1.,key=f"weight_{hit['id']}")
-                if st.button("Aggiungi alla composizione",disabled=failed_check or not target.strip() or (needs_confirmation and not user_confirmed),key=f"add_{hit['id']}"):
-                    try:
-                        if ((row_names==target.strip()) & (edited.Ticker.fillna("").astype(str).str.upper().str.strip()==chosen["ticker"])).any():
-                            raise ValueError("Questo ticker è già presente nel portafoglio.")
-                        register_item(chosen,user_confirmed)
-                        st.session_state.editor_base=pd.concat([edited,pd.DataFrame([[target.strip(),chosen["ticker"],weight]],columns=COLS)],ignore_index=True)
-                        st.session_state.editor_version+=1
-                        st.rerun()
-                    except ValueError as exc: st.error(str(exc))
-            elif st.button("Usa come benchmark",disabled=failed_check or (needs_confirmation and not user_confirmed),key=f"benchmark_{hit['id']}"):
-                try:
-                    register_item(chosen,user_confirmed)
-                    st.session_state.bench_input=chosen["ticker"]
+                    candidate=manual_listing(manual_isin,mt,kind)
+                    if hit is None: hit={"query":query.strip(),"items":[],"notes":[],"isin":manual_isin.strip().upper(),"id":uuid4().hex}
+                    if candidate["ticker"] not in [r["ticker"] for r in hit["items"]]:
+                        hit["items"].append(candidate)
+                    ss.search_hit=hit
                     st.rerun()
                 except ValueError as exc: st.error(str(exc))
-    st.caption("Catalogo iniziale locale, non feed completo in tempo reale di justETF. Una ricerca ISIN usa OpenFIGI e Yahoo Finance; justETF viene consultato tramite i link aperti da te.")
+        if not hit: return
+        for note in hit["notes"]: st.warning(note)
+        candidates=[r for r in hit["items"] if item_kind(r) in ({"ETP","STOCK","INDEX"} if is_benchmark else {"ETP","STOCK"})]
+        if not candidates:
+            st.info("Nessuna quotazione supportata trovata. Verifica l'ISIN o inserisci manualmente il ticker. Le obbligazioni singole non sono supportate.")
+            return
+        chosen=st.selectbox("Seleziona quotazione",candidates,format_func=candidate_label,key=f"listing_{hit['id']}")
+        st.caption(f"{chosen.get('identity_source','')} · {chosen.get('identity_status','')}")
+        if chosen.get("justetf_url"): st.link_button("Apri scheda justETF",chosen["justetf_url"])
+        checked_key=(hit["id"],chosen["ticker"],str(start),str(end))
+        if source=="Yahoo Finance" and st.button("Verifica disponibilità dello storico",key=f"check_{hit['id']}_{chosen['ticker']}"):
+            try:
+                with st.spinner("Controllo storico..."):
+                    series,meta=load_yahoo((chosen["ticker"],),start,end)
+                    prices,_,_=align_monthly(series,start,end)
+                    actual=meta[chosen["ticker"]].get("instrument_type")
+                    if actual: validate_instrument({"type":actual},is_benchmark)
+                ss.listing_check={"key":checked_key,"ok":True,"message":f"{prices.index[0]:%d/%m/%Y} – {prices.index[-1]:%d/%m/%Y} · {len(prices)} chiusure mensili"}
+            except Exception as exc: ss.listing_check={"key":checked_key,"ok":False,"message":str(exc)}
+        check=ss.get("listing_check")
+        failed=False
+        if source=="Yahoo Finance" and check and check["key"]==checked_key:
+            failed=not check["ok"]
+            (st.warning if failed else st.success)(check["message"])
+        verify=bool(chosen.get("isin") and not chosen.get("confirmed"))
+        confirmed=st.checkbox("Confermo la corrispondenza tra ISIN e quotazione.",key=f"confirm_{hit['id']}_{chosen['ticker']}") if verify else False
+        if not chosen.get("isin"): st.caption("ISIN non disponibile: verrà usato il ticker selezionato.")
+        weight=0.
+        if slot is not None:
+            remaining=max(0.,100.-sum(x["weight"] for x in slot["items"]))
+            weight=st.number_input("Peso da assegnare (%)",0.,100.,float(round(remaining,2)),step=.01,format="%.2f",key=f"add_weight_{hit['id']}")
+        if st.button("Usa come benchmark" if is_benchmark else "Aggiungi al portafoglio",
+                     type="primary",disabled=failed or (verify and not confirmed),key=f"add_{hit['id']}"):
+            try:
+                record=register_item(chosen,confirmed)
+                validate_instrument(record,is_benchmark)
+                if slot is None: workspace["benchmark"]=record["ticker"]
+                else: add_item(slot,record,weight,registry)
+                registry[record["ticker"]]=record
+                structural_change()
+            except ValueError as exc: st.error(str(exc))
+        st.caption("La ricerca combina catalogo iniziale, OpenFIGI e Yahoo Finance. justETF si apre tramite i link: non è un feed completo o un'integrazione diretta.")
 
-benchmark=st.text_input("Benchmark facoltativo (ticker Yahoo)",key="bench_input",
-                       placeholder="Es. SWDA.MI",help="Lascia vuoto per non confrontare un benchmark. Stesso calendario PAC e valuta.").strip().upper()
-if benchmark and valid_isin(benchmark):
-    st.warning("Per il benchmark cerca l'ISIN e usa «Usa come benchmark» per scegliere una quotazione."); valid=False
-elif benchmark and any(c.isspace() for c in benchmark):
-    st.warning("Il benchmark deve essere un ticker senza spazi."); valid=False
-if benchmark and registry.get(benchmark,{}).get("isin"):
-    st.caption(f"Benchmark ISIN: {registry[benchmark]['isin']} · {benchmark}")
+def edit_name(slot,key): slot["name"]=ss[key]
+def edit_weight(item,key): item["weight"]=float(ss[key])
+
+for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
+    sid=slot["id"]
+    with st.container(border=True):
+        st.markdown(f"#### Portafoglio {idx+1}")
+        nk=f"name_{sid}_{rev}"
+        st.text_input("Nome portafoglio",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
+        if not slot["items"]: st.caption("Nessuno strumento. Aggiungi un ETF, ETC, ETN o un'azione.")
+        for item in slot["items"]:
+            t=item["ticker"]; record=registry[t]; iid=item["id"]
+            c1,c2,c3=st.columns([5,2,1])
+            with c1:
+                st.markdown("**"+record.get("name",t).replace("*","\\*")+"**")
+                st.caption(f"{t} · {record.get('isin') or 'ISIN n/d'} · {record.get('exchange') or 'borsa n/d'}")
+                if record.get("isin") and not record.get("confirmed"): st.caption("Identità importata/dichiarata, non riconvalidata.")
+            with c2:
+                wk=f"weight_{iid}_{rev}"
+                st.number_input("Peso (%)",0.,100.,float(item["weight"]),step=.01,format="%.2f",key=wk,on_change=edit_weight,args=(item,wk))
+            with c3:
+                if st.button("✕",help=f"Rimuovi {t}",key=f"remove_{iid}_{rev}"):
+                    slot["items"].remove(item); structural_change()
+            st.divider()
+        total=sum(x["weight"] for x in slot["items"])
+        st.progress(min(max(total/100,0.),1.),text=f"Peso totale: {total:.2f}% / 100%")
+        if slot["items"] and abs(total-100)<.001: st.success("Pesi validi")
+        elif slot["items"]: st.warning(f"Da {'aggiungere' if total<100 else 'rimuovere'}: {abs(100-total):.2f}%")
+        actions=st.columns([2,1,1])
+        actions[0].button("Aggiungi strumento",key=f"open_{sid}_{rev}",on_click=open_search,args=(sid,),use_container_width=True)
+        if actions[1].button("Equipondera",disabled=not slot["items"],key=f"equal_{sid}_{rev}",use_container_width=True):
+            equalize(slot); structural_change()
+        if actions[2].button("Duplica",disabled=not slot["items"],key=f"duplicate_{sid}_{rev}",use_container_width=True):
+            try: duplicate(workspace,sid); structural_change()
+            except ValueError as exc: st.warning(str(exc))
+        render_search(sid,slot)
+
+with st.container(border=True):
+    st.subheader("Benchmark")
+    benchmark=workspace["benchmark"]
+    if benchmark:
+        record=registry[benchmark]
+        st.write(record.get("name",benchmark))
+        st.caption(f"{benchmark} · {record.get('isin') or 'ISIN n/d'}")
+    else: st.caption("Facoltativo. Confronta sullo stesso calendario e con gli stessi versamenti.")
+    a,b=st.columns([2,1])
+    a.button("Scegli benchmark" if not benchmark else "Cambia benchmark",key=f"open_benchmark_{rev}",on_click=open_search,args=("benchmark",))
+    if b.button("Rimuovi benchmark",disabled=not benchmark,key=f"clear_benchmark_{rev}"):
+        workspace["benchmark"]=""; structural_change()
+    render_search("benchmark")
+
+try:
+    portfolios=materialize(workspace,registry); valid=True
+    st.success(f"{len(portfolios)} portafogli validi · {len(set(t for w in portfolios.values() for t in w))} ticker distinti")
+except ValueError as exc:
+    portfolios={}; valid=False
+    st.warning(str(exc))
 selected_tickers=sorted(set(t for w in portfolios.values() for t in w)|({benchmark} if benchmark else set()))
-identities={t:registry.get(t,{}) for t in selected_tickers}
-if selected_tickers:
-    with st.expander("Identità degli strumenti selezionati (ISIN e ticker)"):
-        st.dataframe(pd.DataFrame([{"Ticker":t,"ISIN":identities[t].get("isin") or "non disponibile",
-                                  "Nome":identities[t].get("name") or t,
-                                  "Borsa":identities[t].get("exchange") or "da verificare",
-                                  "Fonte identità":identities[t].get("identity_source") or "Inserimento manuale ticker",
-                                  "Profilo justETF":identities[t].get("justetf_url") or ""} for t in selected_tickers]),
-                     hide_index=True,use_container_width=True,
-                     column_config={"Profilo justETF":st.column_config.LinkColumn("Profilo justETF",display_text="Apri scheda")})
+identities={t:registry[t] for t in selected_tickers}
 if end<=start or initial+payment<=0:
     st.warning("Verifica date e flussi: data finale successiva a quella iniziale e almeno un flusso positivo.")
     valid=False
+if benchmark and item_kind(registry[benchmark])=="INDEX":
+    st.caption("Un indice non è direttamente investibile; il suo rendimento può non includere dividendi. Per un confronto PAC realistico preferisci un ETF rappresentativo.")
+
 params={"requested_start":str(start),"requested_end":str(end),"initial":initial,"monthly_payment":payment,
         "rebalance":rebalance,"risk_free":risk_free,"currency":"EUR","price_source":source,"benchmark":benchmark or None,"app_version":APP_VERSION}
 import hashlib
@@ -331,11 +377,18 @@ if st.button("Esegui backtest",type="primary",use_container_width=True,
                 series,meta=load_yahoo(tickers,start,end)
             else:
                 series,meta=csv_prices(upload.getvalue(),tickers)
+            for t,m in meta.items():
+                actual=m.get("instrument_type")
+                if actual:
+                    validate_instrument({"type":actual},t==benchmark and not any(t in w for w in portfolios.values()))
+                    if item_kind({"type":actual})!=item_kind(identities[t]):
+                        raise ValueError(f"{t}: tipo dichiarato diverso da quello restituito da Yahoo. Correggi la selezione.")
             # Attach identity provenance without replacing Yahoo's actual
             # price currency/name metadata. Exports retain ISIN and listing.
             meta={t:{**m,"isin":identities[t].get("isin") or None,
                      "identity_source":identities[t].get("identity_source") or "Ticker inserito manualmente",
                      "identity_status":identities[t].get("identity_status") or "ISIN non disponibile",
+                     "instrument_kind":item_kind(identities[t]),
                      "justetf_url":identities[t].get("justetf_url") or None}
                   for t,m in meta.items()}
             prices,coverage,warnings=align_monthly(series,start,end)
@@ -365,8 +418,8 @@ def render_plot(figure,name):
     # A new chart identity remounts Plotly on each backtest rather than
     # retaining traces/legend/zoom from a previous figure in the same slot.
     key=result_key(name)
-    figure.update_layout(uirevision=key)
-    st.plotly_chart(figure,use_container_width=True,key=key)
+    figure.update_layout(uirevision=key,template="plotly_dark",paper_bgcolor="#0D1420",plot_bgcolor="#0D1420",font=dict(color="#E8EFF8"))
+    st.plotly_chart(figure,use_container_width=True,key=key,theme=None)
 
 def render_table(frame,name,**kwargs):
     st.dataframe(frame,use_container_width=True,key=result_key(name),**kwargs)
@@ -449,7 +502,7 @@ with st.container(key=result_key("results")):
         selected=st.selectbox("Portafoglio da analizzare",list(results),key=result_key("diag_selection"))
         r=results[selected]; d=r.diagnostics
         c1,c2,c3=st.columns(3)
-        c1.metric("Numero ETF/strumenti",d["etf_count"]); c2.metric("Numero effettivo per pesi",fmt(d["effective_etfs"],"num"))
+        c1.metric("Numero strumenti",d["etf_count"]); c2.metric("Numero effettivo per pesi",fmt(d["effective_etfs"],"num"))
         c3.metric("Correlazione media ponderata",fmt(d["weighted_pairwise_correlation"],"num"))
         f=go.Figure(go.Bar(x=list(r.weights.keys()),y=[v*100 for v in r.weights.values()],marker_color="#287CBD"))
         f.update_layout(title="Allocazione obiettivo",yaxis_title="Peso (%)",height=300)

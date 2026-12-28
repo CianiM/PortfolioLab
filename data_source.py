@@ -65,7 +65,7 @@ def yahoo_prices(tickers,start,end):
             series[ticker]=s.rename(ticker)
             meta[ticker]={"source":"Yahoo Finance via yfinance","ticker":ticker,
                           "name":md.get("longName") or md.get("shortName") or ticker,
-                          "exchange":md.get("exchangeName"),"quote_currency":raw,
+                          "exchange":md.get("exchangeName"),"instrument_type":md.get("instrumentType"),"quote_currency":raw,
                           "currency_conversion":fx_symbol or "none (EUR)",
                           "minor_unit_scale":scale,"price_type":"adjusted close"}
         except Exception as e:

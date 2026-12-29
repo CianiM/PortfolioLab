@@ -1,12 +1,13 @@
 from datetime import date
 import io
+import inspect
 import zipfile
 from uuid import uuid4
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-APP_VERSION = "4.1.2"
+APP_VERSION = "4.1.3"
 EXPECTED_ENGINE_VERSION = "4.1.0"
 EXPECTED_CONFIG_SCHEMA = "portfolio_lab_config/v3"
 
@@ -238,6 +239,17 @@ settings=ss.lab_settings
 settings.setdefault("budget_mode","Comune")
 if "numeric_drafts" not in ss: ss.numeric_drafts={}
 if "common_input_revision" not in ss: ss.common_input_revision=0
+# Change this identity only after a completed calculation, not on normal
+# interactions with the results or when opening a configuration panel.
+if "editor_epoch" not in ss: ss.editor_epoch=0
+if "editor_compact" not in ss: ss.editor_compact=False
+if "money_slider_revisions" not in ss: ss.money_slider_revisions={}
+if "money_slider_ranges" not in ss: ss.money_slider_ranges={}
+if "money_text_revisions" not in ss: ss.money_text_revisions={}
+if "funding_revisions" not in ss: ss.funding_revisions={}
+INITIAL_SLIDER_MAX=50_000.
+PAYMENT_SLIDER_MAX=2_000.
+EXPANDER_HAS_KEY="key" in inspect.signature(st.expander).parameters
 rev=ss.lab_revision
 numeric_errors=[]
 
@@ -246,11 +258,11 @@ def clear_inputs(slot):
     for k in list(ss.numeric_drafts):
         if k.startswith(f"alloc_{slot['id']}_"): ss.numeric_drafts.pop(k,None)
 
-def numeric_field(label,value,key,kind,target=None,field=None,blocking=True,help=None,logical=None,container=None):
+def numeric_field(label,value,key,kind,target=None,field=None,blocking=True,help=None,logical=None,container=None,slider_max=None):
     """Text allows validation of alphabetic and out-of-range values before they reach the engine."""
     ui=container or st
     logical=logical or key
-    raw_key=f"num_{key}"
+    raw_key=f"num_{key}" if slider_max is None else f"num_{key}_{ss.money_text_revisions.get(key,0)}"
     def update():
         raw=ss[raw_key]
         try:
@@ -260,14 +272,49 @@ def numeric_field(label,value,key,kind,target=None,field=None,blocking=True,help
         else:
             ss.numeric_drafts.pop(logical,None)
             if target is not None: target[field]=v
+            if slider_max is not None:
+                # A new slider instance picks up the exact typed value,
+                # including cents and values outside the initial quick range.
+                ss.money_slider_revisions[key]=ss.money_slider_revisions.get(key,0)+1
+                ss.money_slider_ranges.pop(key,None)
     raw=ui.text_input(label,value=ss.numeric_drafts.get(logical,numeric_text(value)),key=raw_key,max_chars=40,
                       help=help,on_change=update)
     try:
-        return parse_numeric(raw,kind)
+        parsed=parse_numeric(raw,kind)
     except ValueError as exc:
         ui.warning(f"{label}: {exc}")
         if blocking: numeric_errors.append(label)
-        return None
+        parsed=None
+    if slider_max is not None:
+        # Keep the text field authoritative, with no silent rounding or caps.
+        # Grow the convenient slider range if a larger valid amount is typed.
+        current=float(parsed if parsed is not None else value)
+        upper=ss.money_slider_ranges.get(key,float(slider_max))
+        while current>upper and upper<MAX_EUR:
+            upper=min(float(MAX_EUR),upper*2)
+        ss.money_slider_ranges[key]=upper
+        slider_key=f"slider_{key}_{ss.money_slider_revisions.get(key,0)}"
+        def slide():
+            try:
+                v=float(ss[slider_key])
+                if not np.isfinite(v) or not 0<=v<=upper:
+                    raise ValueError("Slider fuori intervallo.")
+                v=parse_numeric(numeric_text(v),"money")
+            except (TypeError,ValueError,OverflowError):
+                invalid="Valore slider non valido"
+                ss.numeric_drafts[logical]=invalid
+                ss.money_text_revisions[key]=ss.money_text_revisions.get(key,0)+1
+                ss.money_slider_revisions[key]=ss.money_slider_revisions.get(key,0)+1
+                return
+            target[field]=v
+            ss.numeric_drafts.pop(logical,None)
+            # Recreate the text widget from the canonical value instead of
+            # leaving a manually assigned widget-state value after it is hidden.
+            ss.money_text_revisions[key]=ss.money_text_revisions.get(key,0)+1
+        ui.slider(f"{label} · regolazione rapida",0.,upper,value=current,step=.01,
+                  format="%.2f €",key=slider_key,on_change=slide,
+                  help="Sposta il cursore oppure digita l'importo esatto nel campo sopra. Il campo accetta valori oltre l'intervallo iniziale.")
+    return parsed
 
 def cash_editor(slot,preset=False,benchmark=False):
     """Independent flows per active card; presets keep weights immutable."""
@@ -277,16 +324,22 @@ def cash_editor(slot,preset=False,benchmark=False):
         sk=f"strategy_{sid}_{rev}"
         def choose(slot=slot,sk=sk):
             slot["funding"]["strategy"]=ss[sk]
+            # PIC and PAC share the same initial value: discard old widget
+            # instances and drafts when switching between their editors.
+            ss.funding_revisions[sid]=ss.funding_revisions.get(sid,0)+1
+            for field in ("initial","payment","pic"):
+                ss.numeric_drafts.pop(f"{field}_{sid}",None)
+        fr=ss.funding_revisions.get(sid,0)
         st.radio("Tipo investimento",STRATEGIES,index=STRATEGIES.index(f["strategy"]),key=sk,
                  horizontal=True,on_change=choose,help="PAC: rate mensili con capitale iniziale facoltativo. PIC: un solo versamento iniziale.")
         euro=slot_mode(slot)=="Euro" and not preset
         if f["strategy"]=="PAC":
-            numeric_field("Capitale iniziale portafoglio (€)" if not benchmark else "Capitale iniziale benchmark (€)",f["initial"],f"initial_{sid}_{rev}","money",f,"initial",logical=f"initial_{sid}")
+            numeric_field("Capitale iniziale portafoglio (€)" if not benchmark else "Capitale iniziale benchmark (€)",f["initial"],f"initial_{sid}_{rev}_{fr}","money",f,"initial",logical=f"initial_{sid}",slider_max=INITIAL_SLIDER_MAX)
             if not euro:
-                numeric_field("Rata mensile portafoglio (€)" if not benchmark else "Rata mensile benchmark (€)",f["payment"],f"payment_{sid}_{rev}","money",f,"payment",logical=f"payment_{sid}")
+                numeric_field("Rata mensile portafoglio (€)" if not benchmark else "Rata mensile benchmark (€)",f["payment"],f"payment_{sid}_{rev}_{fr}","money",f,"payment",logical=f"payment_{sid}",slider_max=PAYMENT_SLIDER_MAX)
             else: st.caption("La rata mensile è determinata dalla somma degli importi degli strumenti.")
         elif not euro:
-            numeric_field("Versamento unico (€)",f["initial"],f"pic_{sid}_{rev}","money",f,"initial",logical=f"pic_{sid}")
+            numeric_field("Versamento unico (€)",f["initial"],f"pic_{sid}_{rev}_{fr}","money",f,"initial",logical=f"pic_{sid}",slider_max=INITIAL_SLIDER_MAX)
         else: st.caption("Il versamento unico è determinato dalla somma degli importi degli strumenti.")
     f=terms(slot,settings,False)
     st.caption(f"{f['strategy']} · Capitale iniziale: {fmt(f['initial'],'euro')} · Rata mensile: {fmt(f['payment'],'euro')}")
@@ -373,6 +426,9 @@ def structural_change():
 
 def set_count():
     workspace["count"]=ss[f"count_{rev}"]
+    # A deliberate change of composition brings the editors back into view.
+    ss.editor_compact=False
+    ss.editor_epoch+=1
     if ss.search_target not in [s["id"] for s in workspace["slots"][:workspace["count"]]]+[s["id"] for s in workspace["benchmarks"]]:
         ss.search_target=None
         ss.pop("search_hit",None)
@@ -398,8 +454,8 @@ with st.sidebar:
     end=date_setting("end","Data finale",date(1990,1,2))
     budget_mode=choice_setting(st.radio,"budget_mode","Budget dei confronti",BUDGET_MODES)
     if budget_mode=="Indipendente": st.caption("Valori di riferimento per le nuove schede; ciascuna usa i propri flussi.")
-    initial=numeric_field("Capitale iniziale (€)",settings["initial"],f"setting_initial_{sr}_{ss.common_input_revision}","money",settings,"initial",logical="common_initial")
-    payment=numeric_field("Rata mensile (€)",settings["payment"],f"setting_payment_{sr}_{ss.common_input_revision}","money",settings,"payment",logical="common_payment")
+    initial=numeric_field("Capitale iniziale (€)",settings["initial"],f"setting_initial_{sr}_{ss.common_input_revision}","money",settings,"initial",logical="common_initial",slider_max=INITIAL_SLIDER_MAX)
+    payment=numeric_field("Rata mensile (€)",settings["payment"],f"setting_payment_{sr}_{ss.common_input_revision}","money",settings,"payment",logical="common_payment",slider_max=PAYMENT_SLIDER_MAX)
     # Keep the last valid value for previews; invalid text is separately blocking.
     initial=settings["initial"] if initial is None else initial
     payment=settings["payment"] if payment is None else payment
@@ -428,6 +484,8 @@ with st.expander("Configurazioni e portafogli di esempio"):
             ss.settings_revision+=1
             ss.numeric_drafts={}
             ss.pop("run",None); ss.pop("json_export",None)
+            ss.editor_compact=False
+            ss.editor_epoch+=1
             structural_change()
         except (ValueError,TypeError) as exc: st.error(f"Importazione non riuscita: {exc}")
     st.caption("Il JSON configurazione include le cinque schede, anche quelle nascoste, benchmark attivi e salvati, e parametri PAC; non include prezzi né risultati. Per fonte CSV, ricarica il CSV dei prezzi dopo l'importazione. Gli input numerici non validi non vengono salvati (resta l’ultimo valore valido).")
@@ -442,6 +500,8 @@ with st.expander("Configurazioni e portafogli di esempio"):
         example["saved_benchmarks"]=workspace["saved_benchmarks"]
         registry.update(default_registry())
         ss.lab_workspace=example
+        ss.editor_compact=False
+        ss.editor_epoch+=1
         ss.numeric_drafts={k:v for k,v in ss.numeric_drafts.items() if k.startswith("common_") or k=="risk_free"}
         structural_change()
 
@@ -535,7 +595,7 @@ def render_search(target,slot,is_benchmark=False):
         hit=ss.get("search_hit")
         if hit and hit["query"]!=query.strip(): hit=None
         if not (hit and hit.get("origin")=="catalogo"):
-            with st.expander("Inserimento manuale del ticker",expanded=False):
+            with st.popover("Inserimento manuale del ticker",use_container_width=True):
                 st.caption("Usa solo ticker della quotazione desiderata. L'identità inserita manualmente non è verificata dal provider.")
                 manual_isin=st.text_input("ISIN (facoltativo)",value=hit["isin"] if hit else "",key=f"manual_isin_{epoch}_{hit['id'] if hit else 'new'}",max_chars=12)
                 mt=st.text_input("Ticker Yahoo",key=f"manual_ticker_{epoch}",placeholder="SWDA.MI o AAPL")
@@ -606,136 +666,155 @@ def render_search(target,slot,is_benchmark=False):
 def edit_name(slot,key): slot["name"]=ss[key]
 
 
-for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
-    sid=slot["id"]
-    with st.container(border=True):
-        st.markdown(f"#### Portafoglio {idx+1}")
-        nk=f"name_{sid}_{rev}"
-        st.text_input("Nome portafoglio",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
-        mode_editor(slot)
-        cash_editor(slot)
-        values=allocation_values(slot)
-        if not slot["items"]: st.caption("Nessuno strumento. Aggiungi un ETF, ETC, ETN o un'azione.")
-        for ix,item in enumerate(slot["items"]):
-            t=item["ticker"]; record=registry[t]; iid=item["id"]
-            c1,c2,c3=st.columns([5,2,1])
-            with c1:
-                st.markdown("**"+record.get("name",t).replace("*","\\*")+"**")
-                st.caption(f"{t} · {record.get('isin') or 'ISIN n/d'} · {record.get('exchange') or 'borsa n/d'}")
-                if record.get("isin") and not record.get("confirmed"): st.caption("Identità importata/dichiarata, non riconvalidata.")
-            with c2:
-                edit_allocation(slot,item)
-                st.caption(f"Peso: {item['weight']:.4f}%" if slot_mode(slot)=="Euro" else f"Importo: {fmt(values[ix],'euro')}")
-            with c3:
-                if st.button("✕",help=f"Rimuovi {t}",key=f"remove_{iid}_{rev}"):
-                    slot["items"].remove(item); sync_weights(slot); structural_change()
-            st.divider()
-        allocation_summary(slot)
-        actions=st.columns([2,1,1])
-        actions[0].button("Aggiungi strumento",key=f"open_{sid}_{rev}",on_click=open_search,args=(sid,),use_container_width=True)
-        if actions[1].button("Equipondera",disabled=not slot["items"],key=f"equal_{sid}_{rev}",use_container_width=True):
-            try: equalize_allocation(slot); structural_change()
-            except ValueError as exc: st.warning(str(exc))
-        if actions[2].button("Duplica",disabled=not slot["items"],key=f"duplicate_{sid}_{rev}",use_container_width=True):
-            try: duplicate(workspace,sid); structural_change()
-            except ValueError as exc: st.warning(str(exc))
-        render_search(sid,slot)
+def editor_panel(label,sid):
+    # A key lets newer Streamlit releases preserve the user's open state
+    # through renames and edits, then discard it on the next successful run.
+    # Older supported releases use the keyed parent container as a fallback.
+    kwargs={"key":f"editor_{ss.editor_epoch}_{sid}"} if EXPANDER_HAS_KEY else {}
+    return st.expander(label,expanded=not ss.editor_compact,**kwargs)
 
-with st.container(border=True):
-    st.subheader("Benchmark")
-    active=workspace["benchmarks"]; saved=workspace["saved_benchmarks"]
-    if ss.get("benchmark_saved_message"): st.success(ss.pop("benchmark_saved_message"))
-    st.caption(f"{len(active)} / {MAX_BENCHMARKS} benchmark attivi. Facoltativi: stesso periodo e regola di ribilanciamento; flussi comuni o individuali.")
-    category=st.radio("Origine benchmark",CATEGORIES,horizontal=True,key="benchmark_category")
-    if category!="Personalizzati":
-        models=[m for m in MODELS.values() if m["category"]==category]
-        mid=st.selectbox("Scegli un modello",[m["id"] for m in models],format_func=lambda x:MODELS[x]["name"],key=f"benchmark_model_{rev}_{category}")
-        m=MODELS[mid]
-        st.write(m["description"])
-        st.caption(m["model_type"])
-        if m.get("test_coverage"): st.caption("Test isolato reale: "+m["test_coverage"]["first"]+" → "+m["test_coverage"]["last"]+" (EUR, verifica del 29/12/2026).")
-        if m["notes"]: st.info(m["notes"])
-        st.link_button("Fonte del modello",m["source_url"])
-        rows=[{"Strumento":INSTRUMENTS[t]["name"],"ISIN":INSTRUMENTS[t]["isin"],"Ticker":t,"Peso %":w,"Struttura":INSTRUMENTS[t]["structure"],"Prima data dal 2017":INSTRUMENTS[t].get("history_first","Da verificare")} for t,w in m["weights"].items()]
-        st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
-        if any(INSTRUMENTS[t]["structure"]=="USA" for t in m["weights"]): st.caption("ETF quotati USA non UCITS: proxy per il backtest, non garanzia di acquistabilità in UE.")
-        if st.button("Aggiungi benchmark",disabled=len(active)>=MAX_BENCHMARKS or any(s.get("model_id")==mid or s["name"].casefold()==m["name"].casefold() for s in active),key=f"add_model_{rev}"):
-            active.append(model_slot(mid)); structural_change()
-    else:
-        if st.button("Nuovo benchmark personalizzato",disabled=len(active)>=MAX_BENCHMARKS,key=f"add_custom_{rev}"):
-            active.append(custom_slot(unique_name("Benchmark personalizzato",active))); structural_change()
-        if saved:
-            saved_id=st.selectbox("Benchmark salvati",[s["id"] for s in saved],format_func=lambda i:next(s["name"] for s in saved if s["id"]==i),key=f"saved_select_{rev}")
-            sel=next(s for s in saved if s["id"]==saved_id)
-            a,b=st.columns(2)
-            if a.button("Carica benchmark salvato",disabled=len(active)>=MAX_BENCHMARKS,key=f"load_saved_{rev}"):
-                active.append(custom_slot(unique_name(sel["name"],active),sel["items"],sel.get("derived_from"))); structural_change()
-            if b.button("Elimina da salvati",key=f"delete_saved_{rev}"):
-                saved.remove(sel); structural_change()
-        st.caption("I modelli salvati contengono i pesi (arrotondati al centesimo di percentuale), non i versamenti; restano nella sessione. Scarica il JSON configurazione per riutilizzarli dopo aver chiuso l'app.")
-    for slot in active:
-        sid=slot["id"]; preset=slot.get("model_id")
-        with st.container(border=True):
-            if preset:
-                st.markdown("#### "+slot["name"])
-                m=MODELS[preset]
-                st.caption(f"{m['category']} · {m['model_type']}")
-                if m["notes"]: st.caption(m["notes"])
-                st.link_button("Fonte",m["source_url"])
-            else:
-                nk=f"benchmark_name_{sid}_{rev}"
-                st.text_input("Nome benchmark",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
-                if slot.get("derived_from"): st.caption("Derivato da "+MODELS[slot["derived_from"]]["name"]+" · composizione modificabile")
-            if not preset: mode_editor(slot)
-            cash_editor(slot,preset,True)
+with st.container(key=f"configuration_editors_{ss.editor_epoch}"):
+    for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
+        sid=slot["id"]
+        title=f"Portafoglio {idx+1} · {slot['name']} · {len(slot['items'])} strumenti"
+        with editor_panel(title,sid):
+            nk=f"name_{sid}_{rev}"
+            st.text_input("Nome portafoglio",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
+            mode_editor(slot)
+            cash_editor(slot)
             values=allocation_values(slot)
+            if not slot["items"]: st.caption("Nessuno strumento. Aggiungi un ETF, ETC, ETN o un'azione.")
             for ix,item in enumerate(slot["items"]):
-                r=registry[item["ticker"]]; iid=item["id"]
-                if preset:
-                    st.write(f"**{item['weight']:g}%** · {fmt(values[ix],'euro')} · {r['name']} · {r['isin']} · {item['ticker']}")
-                else:
-                    a,b,c=st.columns([5,2,1])
-                    a.write(r["name"]); a.caption(f"{r.get('isin') or 'ISIN n/d'} · {item['ticker']}")
-                    with b:
-                        edit_allocation(slot,item,True)
-                        st.caption(f"Peso: {item['weight']:.4f}%" if slot_mode(slot)=="Euro" else f"Importo: {fmt(values[ix],'euro')}")
-                    if c.button("✕",help=f"Rimuovi {item['ticker']}",key=f"bench_rem_{iid}_{rev}"):
+                t=item["ticker"]; record=registry[t]; iid=item["id"]
+                c1,c2,c3=st.columns([5,2,1])
+                with c1:
+                    st.markdown("**"+record.get("name",t).replace("*","\\*")+"**")
+                    st.caption(f"{t} · {record.get('isin') or 'ISIN n/d'} · {record.get('exchange') or 'borsa n/d'}")
+                    if record.get("isin") and not record.get("confirmed"): st.caption("Identità importata/dichiarata, non riconvalidata.")
+                with c2:
+                    edit_allocation(slot,item)
+                    st.caption(f"Peso: {item['weight']:.4f}%" if slot_mode(slot)=="Euro" else f"Importo: {fmt(values[ix],'euro')}")
+                with c3:
+                    if st.button("✕",help=f"Rimuovi {t}",key=f"remove_{iid}_{rev}"):
                         slot["items"].remove(item); sync_weights(slot); structural_change()
-            if not preset:
-                allocation_summary(slot)
-                a,b,c=st.columns([2,1,1])
-                a.button("Aggiungi strumento al benchmark",key=f"bench_open_{sid}_{rev}",on_click=open_search,args=(sid,))
-                if b.button("Equipondera benchmark",disabled=not slot["items"],key=f"bench_eq_{sid}_{rev}"):
-                    try: equalize_allocation(slot); structural_change()
-                    except ValueError as exc: st.warning(str(exc))
-                if c.button("Salva / aggiorna",key=f"bench_save_{sid}_{rev}",disabled=not slot["items"]):
-                    try:
-                        from portfolio_state import _materialize_slots
-                        _materialize_slots([slot],registry,True)
-                        if any(k.startswith(f"alloc_{sid}_") for k in ss.numeric_drafts): raise ValueError("Correggi prima gli importi/pesi non validi.")
-                        old=next((x for x in saved if x["name"].strip().casefold()==slot["name"].strip().casefold()),None)
-                        if old is None and len(saved)>=MAX_SAVED: raise ValueError("Massimo 50 benchmark salvati.")
-                        if old: saved.remove(old)
-                        template=custom_slot(slot["name"].strip(),slot["items"],slot.get("derived_from"))
-                        for i,u in zip(template["items"],apportion(10000,[x["weight"] for x in slot["items"]])): i["weight"]=u/100
-                        saved.append(template)
-                        ss.benchmark_saved_message="Salvato nella sessione. Scarica il JSON configurazione per conservarlo."
-                        structural_change()
-                    except ValueError as exc: st.error(str(exc))
-                render_search(sid,slot,True)
-            a,b=st.columns(2)
-            if a.button("Duplica come personalizzato",key=f"bench_dup_{sid}_{rev}",disabled=len(active)>=MAX_BENCHMARKS):
-                cloned=clone_custom(slot,active); copy_options(slot,cloned)
-                active.append(cloned); structural_change()
-            if b.button("Rimuovi benchmark",key=f"bench_del_{sid}_{rev}"):
-                active.remove(slot); structural_change()
-            if source=="Yahoo Finance":
-                dates=[registry[i["ticker"]].get("history_first") for i in slot["items"] if i["weight"]>0]
-                if dates and all(dates):
-                    earliest=max(dates)
-                    st.caption(f"Prima data osservata dal 2017 (quotazione più recente): {earliest}. Copertura effettiva verificata durante il backtest.")
-                    if str(start)<earliest and earliest>"2017-01-03": st.warning("Lo storico selezionato può accorciare il periodo comune.")
-            if any(registry[i["ticker"]].get("structure")=="USA" for i in slot["items"]): st.caption("Contiene ETF USA non UCITS, usati per analisi storica.")
+                st.divider()
+            allocation_summary(slot)
+            actions=st.columns([2,1,1])
+            actions[0].button("Aggiungi strumento",key=f"open_{sid}_{rev}",on_click=open_search,args=(sid,),use_container_width=True)
+            if actions[1].button("Equipondera",disabled=not slot["items"],key=f"equal_{sid}_{rev}",use_container_width=True):
+                try: equalize_allocation(slot); structural_change()
+                except ValueError as exc: st.warning(str(exc))
+            if actions[2].button("Duplica",disabled=not slot["items"],key=f"duplicate_{sid}_{rev}",use_container_width=True):
+                try: duplicate(workspace,sid); structural_change()
+                except ValueError as exc: st.warning(str(exc))
+            render_search(sid,slot)
+
+    active=workspace["benchmarks"]; saved=workspace["saved_benchmarks"]
+    benchmark_title="Benchmark · "+(" / ".join(slot["name"] for slot in active) if active else "Nessuno attivo")
+    with editor_panel(benchmark_title,"benchmarks"):
+        if ss.get("benchmark_saved_message"): st.success(ss.pop("benchmark_saved_message"))
+        st.caption(f"{len(active)} / {MAX_BENCHMARKS} benchmark attivi. Facoltativi: stesso periodo e regola di ribilanciamento; flussi comuni o individuali.")
+        if active:
+            st.markdown("#### Benchmark attivi")
+        else:
+            st.caption("Nessun benchmark selezionato.")
+        for slot in active:
+            sid=slot["id"]; preset=slot.get("model_id")
+            with st.container(border=True):
+                if preset:
+                    st.markdown("#### "+slot["name"])
+                    m=MODELS[preset]
+                    st.caption(f"{m['category']} · {m['model_type']}")
+                    if m["notes"]: st.caption(m["notes"])
+                    st.link_button("Fonte",m["source_url"])
+                else:
+                    nk=f"benchmark_name_{sid}_{rev}"
+                    st.text_input("Nome benchmark",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
+                    if slot.get("derived_from"): st.caption("Derivato da "+MODELS[slot["derived_from"]]["name"]+" · composizione modificabile")
+                if not preset: mode_editor(slot)
+                cash_editor(slot,preset,True)
+                values=allocation_values(slot)
+                for ix,item in enumerate(slot["items"]):
+                    r=registry[item["ticker"]]; iid=item["id"]
+                    if preset:
+                        st.write(f"**{item['weight']:g}%** · {fmt(values[ix],'euro')} · {r['name']} · {r['isin']} · {item['ticker']}")
+                    else:
+                        a,b,c=st.columns([5,2,1])
+                        a.write(r["name"]); a.caption(f"{r.get('isin') or 'ISIN n/d'} · {item['ticker']}")
+                        with b:
+                            edit_allocation(slot,item,True)
+                            st.caption(f"Peso: {item['weight']:.4f}%" if slot_mode(slot)=="Euro" else f"Importo: {fmt(values[ix],'euro')}")
+                        if c.button("✕",help=f"Rimuovi {item['ticker']}",key=f"bench_rem_{iid}_{rev}"):
+                            slot["items"].remove(item); sync_weights(slot); structural_change()
+                if not preset:
+                    allocation_summary(slot)
+                    a,b,c=st.columns([2,1,1])
+                    a.button("Aggiungi strumento al benchmark",key=f"bench_open_{sid}_{rev}",on_click=open_search,args=(sid,))
+                    if b.button("Equipondera benchmark",disabled=not slot["items"],key=f"bench_eq_{sid}_{rev}"):
+                        try: equalize_allocation(slot); structural_change()
+                        except ValueError as exc: st.warning(str(exc))
+                    if c.button("Salva / aggiorna",key=f"bench_save_{sid}_{rev}",disabled=not slot["items"]):
+                        try:
+                            from portfolio_state import _materialize_slots
+                            _materialize_slots([slot],registry,True)
+                            if any(k.startswith(f"alloc_{sid}_") for k in ss.numeric_drafts): raise ValueError("Correggi prima gli importi/pesi non validi.")
+                            old=next((x for x in saved if x["name"].strip().casefold()==slot["name"].strip().casefold()),None)
+                            if old is None and len(saved)>=MAX_SAVED: raise ValueError("Massimo 50 benchmark salvati.")
+                            if old: saved.remove(old)
+                            template=custom_slot(slot["name"].strip(),slot["items"],slot.get("derived_from"))
+                            for i,u in zip(template["items"],apportion(10000,[x["weight"] for x in slot["items"]])): i["weight"]=u/100
+                            saved.append(template)
+                            ss.benchmark_saved_message="Salvato nella sessione. Scarica il JSON configurazione per conservarlo."
+                            structural_change()
+                        except ValueError as exc: st.error(str(exc))
+                    render_search(sid,slot,True)
+                a,b=st.columns(2)
+                if a.button("Duplica come personalizzato",key=f"bench_dup_{sid}_{rev}",disabled=len(active)>=MAX_BENCHMARKS):
+                    cloned=clone_custom(slot,active); copy_options(slot,cloned)
+                    active.append(cloned); structural_change()
+                if b.button("Rimuovi benchmark",key=f"bench_del_{sid}_{rev}"):
+                    active.remove(slot); structural_change()
+                if source=="Yahoo Finance":
+                    dates=[registry[i["ticker"]].get("history_first") for i in slot["items"] if i["weight"]>0]
+                    if dates and all(dates):
+                        earliest=max(dates)
+                        st.caption(f"Prima data osservata dal 2017 (quotazione più recente): {earliest}. Copertura effettiva verificata durante il backtest.")
+                        if str(start)<earliest and earliest>"2017-01-03": st.warning("Lo storico selezionato può accorciare il periodo comune.")
+                if any(registry[i["ticker"]].get("structure")=="USA" for i in slot["items"]): st.caption("Contiene ETF USA non UCITS, usati per analisi storica.")
+        st.divider()
+        st.markdown("#### Aggiungi un benchmark")
+        st.caption("I modelli del catalogo entrano nel confronto solo dopo aver premuto Aggiungi benchmark.")
+        category=st.radio("Origine benchmark",CATEGORIES,horizontal=True,key="benchmark_category")
+        if category!="Personalizzati":
+            models=[m for m in MODELS.values() if m["category"]==category]
+            mid=st.selectbox("Scegli un modello",[m["id"] for m in models],format_func=lambda x:MODELS[x]["name"],index=None,placeholder="Scegli un modello da aggiungere",key=f"benchmark_model_{rev}_{ss.editor_epoch}_{category}")
+            if mid is not None:
+                m=MODELS[mid]
+                st.write(m["description"])
+                st.caption(m["model_type"])
+                if m.get("test_coverage"): st.caption("Test isolato reale: "+m["test_coverage"]["first"]+" → "+m["test_coverage"]["last"]+" (EUR, verifica del 29/12/2026).")
+                if m["notes"]: st.info(m["notes"])
+                st.link_button("Fonte del modello",m["source_url"])
+                rows=[{"Strumento":INSTRUMENTS[t]["name"],"ISIN":INSTRUMENTS[t]["isin"],"Ticker":t,"Peso %":w,"Struttura":INSTRUMENTS[t]["structure"],"Prima data dal 2017":INSTRUMENTS[t].get("history_first","Da verificare")} for t,w in m["weights"].items()]
+                st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
+                if any(INSTRUMENTS[t]["structure"]=="USA" for t in m["weights"]): st.caption("ETF quotati USA non UCITS: proxy per il backtest, non garanzia di acquistabilità in UE.")
+                if st.button("Aggiungi benchmark",disabled=len(active)>=MAX_BENCHMARKS or any(s.get("model_id")==mid or s["name"].casefold()==m["name"].casefold() for s in active),key=f"add_model_{rev}"):
+                    active.append(model_slot(mid)); structural_change()
+            else:
+                st.button("Aggiungi benchmark",disabled=True,key=f"add_model_{rev}")
+        else:
+            if st.button("Nuovo benchmark personalizzato",disabled=len(active)>=MAX_BENCHMARKS,key=f"add_custom_{rev}"):
+                active.append(custom_slot(unique_name("Benchmark personalizzato",active))); structural_change()
+            if saved:
+                saved_id=st.selectbox("Benchmark salvati",[s["id"] for s in saved],format_func=lambda i:next(s["name"] for s in saved if s["id"]==i),key=f"saved_select_{rev}")
+                sel=next(s for s in saved if s["id"]==saved_id)
+                a,b=st.columns(2)
+                if a.button("Carica benchmark salvato",disabled=len(active)>=MAX_BENCHMARKS,key=f"load_saved_{rev}"):
+                    active.append(custom_slot(unique_name(sel["name"],active),sel["items"],sel.get("derived_from"))); structural_change()
+                if b.button("Elimina da salvati",key=f"delete_saved_{rev}"):
+                    saved.remove(sel); structural_change()
+            st.caption("I modelli salvati contengono i pesi (arrotondati al centesimo di percentuale), non i versamenti; restano nella sessione. Scarica il JSON configurazione per riutilizzarli dopo aver chiuso l'app.")
+
 try:
     portfolios=materialize(workspace,registry)
     benchmark_weights=materialize_benchmarks(workspace,registry)
@@ -813,6 +892,15 @@ if st.button("Esegui backtest",type="primary",use_container_width=True,
                                   "metadata":meta,"coverage":coverage,"warnings":warnings,"params":params,"sig":config_sig,"run_id":uuid4().hex}
     except Exception as e:
         st.error(f"Backtest non completato: {e}")
+    else:
+        # Remount only the editors, closed, after a successfully stored run.
+        # Widget values and the result/export lifecycle are not reset.
+        ss.editor_compact=True
+        ss.editor_epoch+=1
+        ss.search_target=None
+        ss.pop("search_hit",None)
+        ss.pop("listing_check",None)
+        st.rerun()
 
 run=st.session_state.get("run")
 if not run:

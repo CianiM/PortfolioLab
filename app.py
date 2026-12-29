@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-APP_VERSION = "4.2.0"
+APP_VERSION = "4.2.1"
 EXPECTED_ENGINE_VERSION = "4.1.0"
 EXPECTED_CONFIG_SCHEMA = "portfolio_lab_config/v3"
 
@@ -441,39 +441,35 @@ def set_count():
 def save_setting(field,key):
     v=ss[key]
     settings[field]=v.isoformat() if isinstance(v,date) else v
+    if field=="budget_mode" and v=="Indipendente" and ss.editor_compact:
+        # The individual PAC/PIC fields live inside the portfolio cards.
+        # Reopen them on this explicit mode change to make the new fields discoverable.
+        ss.editor_compact=False
+        ss.editor_epoch+=1
+
+sr=ss.settings_revision
+
+def date_setting(field,label,min_date):
+    key=f"setting_{field}_{sr}"
+    return st.date_input(label,date.fromisoformat(settings[field]),min_value=min_date,max_value=date.today(),
+                         key=key,on_change=save_setting,args=(field,key))
+
+def choice_setting(widget,field,label,options):
+    key=f"setting_{field}_{sr}"
+    return widget(label,options,index=options.index(settings[field]),key=key,on_change=save_setting,args=(field,key))
 
 with st.sidebar:
-    st.header("Simulazione")
-    sr=ss.settings_revision
-    def setting(widget,field,label,**kwargs):
-        key=f"setting_{field}_{sr}"
-        return widget(label,value=settings[field],key=key,on_change=save_setting,args=(field,key),**kwargs)
-    def date_setting(field,label,min_date):
-        key=f"setting_{field}_{sr}"
-        return st.date_input(label,date.fromisoformat(settings[field]),min_value=min_date,max_value=date.today(),
-                             key=key,on_change=save_setting,args=(field,key))
-    def choice_setting(widget,field,label,options):
-        key=f"setting_{field}_{sr}"
-        return widget(label,options,index=options.index(settings[field]),key=key,on_change=save_setting,args=(field,key))
-    start=date_setting("start","Data iniziale",date(1990,1,1))
-    end=date_setting("end","Data finale",date(1990,1,2))
-    budget_mode=choice_setting(st.radio,"budget_mode","Budget dei confronti",BUDGET_MODES)
-    if budget_mode=="Indipendente": st.caption("Valori di riferimento per le nuove schede; ciascuna usa i propri flussi.")
-    initial=numeric_field("Capitale iniziale (€)",settings["initial"],f"setting_initial_{sr}_{ss.common_input_revision}","money",settings,"initial",logical="common_initial",slider_max=INITIAL_SLIDER_MAX)
-    payment=numeric_field("Rata mensile (€)",settings["payment"],f"setting_payment_{sr}_{ss.common_input_revision}","money",settings,"payment",logical="common_payment",slider_max=PAYMENT_SLIDER_MAX)
-    # Keep the last valid value for previews; invalid text is separately blocking.
-    initial=settings["initial"] if initial is None else initial
-    payment=settings["payment"] if payment is None else payment
-    rebalance=choice_setting(st.selectbox,"rebalance","Ribilanciamento",REBALANCES)
-    rf_input=numeric_field("Tasso privo di rischio annuo (%)",settings["risk_free_pct"],f"setting_rf_{sr}","risk_free",settings,"risk_free_pct",
-                           logical="risk_free",help="Usato per Sharpe, Sortino e alpha.")
-    risk_free=(settings["risk_free_pct"] if rf_input is None else rf_input)/100
+    st.header("Dati e impostazioni avanzate")
     source=choice_setting(st.radio,"source","Fonte prezzi",SOURCES)
     upload=None
     if source=="CSV in EUR":
         upload=st.file_uploader("Prezzi adjusted (CSV)",type=["csv"],key=f"prices_{sr}",
                                help="Colonna Date (YYYY-MM-DD) e una colonna per ticker. Valori adjusted già in EUR.")
-    st.caption("Si usano mesi conclusi e date di quotazione comuni. Prima rata inclusa nel mese d'ingresso. In budget comune, rata zero = PIC.")
+    st.divider()
+    rf_input=numeric_field("Tasso privo di rischio annuo (%)",settings["risk_free_pct"],f"setting_rf_{sr}","risk_free",settings,"risk_free_pct",
+                           logical="risk_free",help="Usato per Sharpe, Sortino e alpha.")
+    risk_free=(settings["risk_free_pct"] if rf_input is None else rf_input)/100
+    st.caption("Periodo, versamenti e ribilanciamento sono nel pannello Simulazione, sotto portafogli e benchmark.")
 
 st.subheader("Composizione")
 st.selectbox("Numero di portafogli da confrontare",[1,2,3,4,5],index=workspace["count"]-1,key=f"count_{rev}",on_change=set_count)
@@ -678,7 +674,37 @@ def editor_panel(label,sid):
     kwargs={"key":f"editor_{ss.editor_epoch}_{sid}"} if EXPANDER_HAS_KEY else {}
     return st.expander(label,expanded=not ss.editor_compact,**kwargs)
 
-with st.container(key=f"configuration_editors_{ss.editor_epoch}"):
+# Reserve the containers in visual reading order, but evaluate the simulation
+# fields before the portfolio editors: the latter use the active budget/date
+# values for allocation conversions, estimates, coverage warnings and searches.
+composition_container=st.container(key=f"configuration_editors_{ss.editor_epoch}")
+with st.container(key=f"simulation_settings_{ss.editor_epoch}"):
+    with editor_panel("Simulazione · Periodo e versamenti", "simulation"):
+        start=date_setting("start","Data iniziale",date(1990,1,1))
+        end=date_setting("end","Data finale",date(1990,1,2))
+        budget_mode=choice_setting(st.radio,"budget_mode","Budget dei confronti",BUDGET_MODES)
+        if budget_mode=="Indipendente":
+            st.info("Imposta PAC o PIC e i relativi versamenti nelle schede dei singoli portafogli e benchmark. Gli importi qui sotto sono soltanto i valori di riferimento per le nuove schede.")
+        initial=numeric_field("Capitale iniziale (€)",settings["initial"],f"setting_initial_{sr}_{ss.common_input_revision}","money",settings,"initial",logical="common_initial",slider_max=INITIAL_SLIDER_MAX)
+        payment=numeric_field("Rata mensile (€)",settings["payment"],f"setting_payment_{sr}_{ss.common_input_revision}","money",settings,"payment",logical="common_payment",slider_max=PAYMENT_SLIDER_MAX)
+        # Keep the last valid value for previews; invalid text is separately blocking.
+        initial=settings["initial"] if initial is None else initial
+        payment=settings["payment"] if payment is None else payment
+        rebalance=choice_setting(st.selectbox,"rebalance","Ribilanciamento",REBALANCES)
+        st.caption("Si usano mesi conclusi e date di quotazione comuni. Prima rata inclusa nel mese d'ingresso. In budget comune, rata zero = PIC.")
+    if ss.editor_compact:
+        st.caption(f"{start:%d/%m/%Y} – {end:%d/%m/%Y} · Ribilanciamento: {rebalance}")
+        if budget_mode=="Comune":
+            st.caption(f"{'PIC' if payment==0 else 'PAC'} · Capitale iniziale: {fmt(initial,'euro')} · Rata mensile: {fmt(payment,'euro')}")
+        else:
+            st.caption("Budget indipendente · Versamenti specifici nelle schede dei portafogli e benchmark.")
+    st.caption(f"Fonte prezzi: {source} (impostazioni nella barra laterale).")
+    if source=="CSV in EUR" and upload is None:
+        st.warning("Per eseguire il backtest, carica il CSV dei prezzi nella barra laterale.")
+    if rf_input is None:
+        st.warning("Correggi il tasso privo di rischio nelle impostazioni avanzate della barra laterale.")
+
+with composition_container:
     for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
         sid=slot["id"]
         title=f"Portafoglio {idx+1} · {slot['name']} · {len(slot['items'])} strumenti"

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portfolio Lab · Grafico touch</title>
+  <link rel="stylesheet" href="chart.css">
+</head>
+<body>
+  <main id="root" aria-label="Grafico interattivo">
+    <div id="status" role="status">Caricamento del grafico…</div>
+    <div id="panel" hidden>
+      <div class="toolbar" role="group" aria-label="Intervallo temporale">
+        <button class="period" data-months="1" type="button" aria-pressed="false">1M</button>
+        <button class="period" data-months="6" type="button" aria-pressed="false">6M</button>
+        <button class="period" data-months="12" type="button" aria-pressed="false">1A</button>
+        <button class="period" data-months="36" type="button" aria-pressed="false">3A</button>
+        <button class="period" data-months="60" type="button" aria-pressed="false">5A</button>
+        <button class="period" data-months="all" type="button" aria-pressed="true" title="Ripristina l'intero periodo">Tutto</button>
+        <button id="expand" type="button" aria-expanded="false">Espandi</button>
+      </div>
+      <div class="context"><span id="visible-range"></span><span id="unit"></span></div>
+      <div id="plot-wrap">
+        <div id="plot" role="img" aria-label="Serie storiche dei portafogli"></div>
+        <div id="floating-values" hidden aria-hidden="true"></div>
+      </div>
+      <div class="readout"><span id="readout-date"></span><span class="hint">Tocca una serie per mostrarla o nasconderla</span></div>
+      <div id="legend" role="group" aria-label="Serie e valori alla data indicata"></div>
+      <p class="hint instructions">Trascina per spostarti · pizzica per zoomare · tieni premuto per leggere i valori · Tutto ripristina il periodo.</p>
+      <footer>TradingView Lightweight Charts™ · © 2025 TradingView, Inc. · <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="LICENSE.txt" target="_blank" rel="noopener noreferrer">Licenza</a> · <a href="NOTICE.txt" target="_blank" rel="noopener noreferrer">Attribuzione</a></footer>
+    </div>
+  </main>
+  <script src="lightweight-charts.standalone.production.js"></script>
+  <script src="chart.js"></script>
+</body>
+</html>

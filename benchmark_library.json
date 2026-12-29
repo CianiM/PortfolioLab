@@ -1,0 +1,1178 @@
+{
+  "version": "1.0",
+  "instruments": {
+    "SPYI.DE": {
+      "ticker": "SPYI.DE",
+      "isin": "IE00B3YLTY66",
+      "name": "SPDR MSCI ACWI IMI UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Azioni globali incl. small cap",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3YLTY66",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3YLTY66",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "IUSQ.DE": {
+      "ticker": "IUSQ.DE",
+      "isin": "IE00B6R52259",
+      "name": "iShares MSCI ACWI UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Azioni globali large/mid",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B6R52259",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B6R52259",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "SWDA.MI": {
+      "ticker": "SWDA.MI",
+      "isin": "IE00B4L5Y983",
+      "name": "iShares Core MSCI World UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Borsa Italiana",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Azioni sviluppate large/mid",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B4L5Y983",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B4L5Y983",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "CSSPX.MI": {
+      "ticker": "CSSPX.MI",
+      "isin": "IE00B5BMR087",
+      "name": "iShares Core S&P 500 UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Borsa Italiana",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "USA large cap",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B5BMR087",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B5BMR087",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "EUNA.DE": {
+      "ticker": "EUNA.DE",
+      "isin": "IE00BDBRDM35",
+      "name": "iShares Core Global Aggregate Bond EUR Hedged UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Bond globali investment grade, copertura EUR",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BDBRDM35",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BDBRDM35",
+      "history_first": "2017-11-21",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VTI": {
+      "ticker": "VTI",
+      "isin": "US9229087690",
+      "name": "Vanguard Total Stock Market ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Azioni USA all cap",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vti",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "BIL": {
+      "ticker": "BIL",
+      "isin": "US78468R6633",
+      "name": "SPDR Bloomberg 1-3 Month T-Bill ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Buoni del Tesoro USA 1-3 mesi",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://www.ssga.com/us/en/intermediary/etfs/spdr-bloomberg-1-3-month-t-bill-etf-bil",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VXUS": {
+      "ticker": "VXUS",
+      "isin": "US9219097683",
+      "name": "Vanguard Total International Stock ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Azioni non USA sviluppate ed emergenti",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vxus",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "BND": {
+      "ticker": "BND",
+      "isin": "US9219378356",
+      "name": "Vanguard Total Bond Market ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Bond aggregati USA",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/bnd",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "IS04.DE": {
+      "ticker": "IS04.DE",
+      "isin": "IE00BSKRJZ44",
+      "name": "iShares USD Treasury Bond 20+yr UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Treasury USA 20+ anni, non coperto",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BSKRJZ44",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BSKRJZ44",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "SXRM.DE": {
+      "ticker": "SXRM.DE",
+      "isin": "IE00B3VWN518",
+      "name": "iShares USD Treasury Bond 7-10yr UCITS ETF",
+      "currency": "USD",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Treasury USA 7-10 anni, non coperto",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3VWN518",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3VWN518",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "IUST.DE": {
+      "ticker": "IUST.DE",
+      "isin": "IE00B1FZSC47",
+      "name": "iShares USD TIPS UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Treasury USA indicizzati inflazione, non coperti",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B1FZSC47",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B1FZSC47",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VEA": {
+      "ticker": "VEA",
+      "isin": "US9219438580",
+      "name": "Vanguard FTSE Developed Markets ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Azioni sviluppate non USA",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vea",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VNQ": {
+      "ticker": "VNQ",
+      "isin": "US9229085538",
+      "name": "Vanguard Real Estate ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Immobiliare quotato USA",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vnq",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "PHAU.MI": {
+      "ticker": "PHAU.MI",
+      "isin": "JE00B1VS3770",
+      "name": "WisdomTree Physical Gold",
+      "currency": "EUR",
+      "exchange": "Borsa Italiana",
+      "type": "ETC",
+      "structure": "ETC",
+      "exposure": "Oro fisico, ETC",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=JE00B1VS3770",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=JE00B1VS3770",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "AIGC.MI": {
+      "ticker": "AIGC.MI",
+      "isin": "GB00B15KY989",
+      "name": "WisdomTree Broad Commodities",
+      "currency": "EUR",
+      "exchange": "Borsa Italiana",
+      "type": "ETC",
+      "structure": "ETC",
+      "exposure": "Commodity diversificate, futures/ETC",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=GB00B15KY989",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=GB00B15KY989",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "ZPRV.DE": {
+      "ticker": "ZPRV.DE",
+      "isin": "IE00BSPLC413",
+      "name": "SPDR MSCI USA Small Cap Value Weighted UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "USA small cap value weighted",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BSPLC413",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BSPLC413",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "SHY": {
+      "ticker": "SHY",
+      "isin": "US4642874576",
+      "name": "iShares 1-3 Year Treasury Bond ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Treasury USA 1-3 anni",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://www.ishares.com/us/products/etf-investments",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VUG": {
+      "ticker": "VUG",
+      "isin": "US9229087369",
+      "name": "Vanguard Growth ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "USA large growth",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vug",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "SCZ": {
+      "ticker": "SCZ",
+      "isin": "US4642882736",
+      "name": "iShares MSCI EAFE Small-Cap ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Azioni small cap sviluppate EAFE",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://www.ishares.com/us/products/etf-investments",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VNQI": {
+      "ticker": "VNQI",
+      "isin": "US9220426764",
+      "name": "Vanguard Global ex-U.S. Real Estate ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Immobiliare quotato non USA",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vnqi",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VTV": {
+      "ticker": "VTV",
+      "isin": "US9229087443",
+      "name": "Vanguard Value ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "USA large value",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vtv",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "IUS3.DE": {
+      "ticker": "IUS3.DE",
+      "isin": "IE00B2QWCY14",
+      "name": "iShares S&P SmallCap 600 UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "USA small cap blend",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B2QWCY14",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B2QWCY14",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "EFV": {
+      "ticker": "EFV",
+      "isin": "US4642888774",
+      "name": "iShares MSCI EAFE Value ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Azioni EAFE value",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://www.ishares.com/us/products/etf-investments",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VTIP": {
+      "ticker": "VTIP",
+      "isin": "US9220208055",
+      "name": "Vanguard Short-Term Inflation-Protected Securities ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "TIPS USA a breve",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vtip",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VT": {
+      "ticker": "VT",
+      "isin": "US9220427424",
+      "name": "Vanguard Total World Stock ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Azioni globali all cap",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vt",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "BNDX": {
+      "ticker": "BNDX",
+      "isin": "US92203J4076",
+      "name": "Vanguard Total International Bond ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Bond non USA, coperti USD non EUR",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/bndx",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "EMB": {
+      "ticker": "EMB",
+      "isin": "US4642882819",
+      "name": "iShares J.P. Morgan USD Emerging Markets Bond ETF",
+      "currency": "USD",
+      "exchange": "USA",
+      "type": "ETF",
+      "structure": "USA",
+      "exposure": "Bond emergenti in USD",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "",
+      "source_url": "https://www.ishares.com/us/products/etf-investments",
+      "history_first": "2017-01-03",
+      "history_last": "2026-12-28",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "EIMI.MI": {
+      "ticker": "EIMI.MI",
+      "isin": "IE00BKM4GZ66",
+      "name": "iShares Core MSCI EM IMI UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Borsa Italiana",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Azioni emergenti incl. small cap",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BKM4GZ66",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BKM4GZ66",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "VEUR.AS": {
+      "ticker": "VEUR.AS",
+      "isin": "IE00B945VV12",
+      "name": "Vanguard FTSE Developed Europe UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Euronext Amsterdam",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Azioni sviluppate Europa",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B945VV12",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B945VV12",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "ZPRX.DE": {
+      "ticker": "ZPRX.DE",
+      "isin": "IE00BSPLC298",
+      "name": "SPDR MSCI Europe Small Cap Value Weighted UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Europa small cap value weighted",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BSPLC298",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00BSPLC298",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "SXRP.DE": {
+      "ticker": "SXRP.DE",
+      "isin": "IE00B3VTML14",
+      "name": "iShares Euro Government Bond 3-7yr UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Xetra",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Governativi area euro 3-7 anni",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3VTML14",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3VTML14",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    },
+    "C3M.PA": {
+      "ticker": "C3M.PA",
+      "isin": "FR0010754200",
+      "name": "Amundi Euro Government Bond 0-6M UCITS ETF",
+      "currency": "EUR",
+      "exchange": "Euronext Paris",
+      "type": "ETF",
+      "structure": "UCITS",
+      "exposure": "Governativi EUR 0-6 mesi",
+      "identity_source": "Catalogo benchmark: ISIN e quotazione di riferimento",
+      "identity_status": "Identità del catalogo; verifica della quotazione e dei prezzi a ogni backtest",
+      "confirmed": true,
+      "justetf_url": "https://www.justetf.com/it/etf-profile.html?isin=FR0010754200",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=FR0010754200",
+      "history_first": "2017-01-02",
+      "history_last": "2026-12-29",
+      "history_observed": "2026-12-29",
+      "provider_type": "ETF"
+    }
+  },
+  "models": [
+    {
+      "id": "acwi_imi",
+      "name": "MSCI ACWI IMI - 100% azionario",
+      "category": "Storici e classici",
+      "description": "Azioni globali incl. small cap",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3YLTY66",
+      "weights": {
+        "SPYI.DE": 100.0
+      },
+      "notes": "",
+      "model_type": "Benchmark indicizzato",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "acwi",
+      "name": "MSCI ACWI - 100% azionario",
+      "category": "Storici e classici",
+      "description": "Azioni globali large/mid",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B6R52259",
+      "weights": {
+        "IUSQ.DE": 100.0
+      },
+      "notes": "",
+      "model_type": "Benchmark indicizzato",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "world",
+      "name": "MSCI World - 100% azionario",
+      "category": "Storici e classici",
+      "description": "Azioni sviluppate large/mid",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B4L5Y983",
+      "weights": {
+        "SWDA.MI": 100.0
+      },
+      "notes": "",
+      "model_type": "Benchmark indicizzato",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "us_total",
+      "name": "USA Total Market - 100% azionario",
+      "category": "Storici e classici",
+      "description": "Azioni USA all cap",
+      "source_url": "https://investor.vanguard.com/investment-products/etfs/profile/vti",
+      "weights": {
+        "VTI": 100.0
+      },
+      "notes": "",
+      "model_type": "Benchmark indicizzato",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "sp500",
+      "name": "S&P 500 - 100% azionario",
+      "category": "Storici e classici",
+      "description": "USA large cap",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B5BMR087",
+      "weights": {
+        "CSSPX.MI": 100.0
+      },
+      "notes": "",
+      "model_type": "Benchmark indicizzato",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "global_80_20",
+      "name": "Globale 80/20",
+      "category": "Storici e classici",
+      "description": "Azioni globali + obbligazioni globali investment grade",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3YLTY66",
+      "weights": {
+        "SPYI.DE": 80.0,
+        "EUNA.DE": 20.0
+      },
+      "notes": "Declinazione globale definita per Portfolio Lab; obbligazioni coperte in EUR. Non attribuita a un autore storico.",
+      "model_type": "Allocazione classica, declinazione globale",
+      "test_coverage": {
+        "first": "2017-11-30",
+        "last": "2026-11-30",
+        "months": 108,
+        "warnings": [
+          "Periodo iniziale ridotto per disponibilità delle quotazioni."
+        ]
+      }
+    },
+    {
+      "id": "global_60_40",
+      "name": "Globale 60/40",
+      "category": "Storici e classici",
+      "description": "Azioni globali + obbligazioni globali investment grade",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3YLTY66",
+      "weights": {
+        "SPYI.DE": 60.0,
+        "EUNA.DE": 40.0
+      },
+      "notes": "Declinazione globale definita per Portfolio Lab; obbligazioni coperte in EUR. Non attribuita a un autore storico.",
+      "model_type": "Allocazione classica, declinazione globale",
+      "test_coverage": {
+        "first": "2017-11-30",
+        "last": "2026-11-30",
+        "months": 108,
+        "warnings": [
+          "Periodo iniziale ridotto per disponibilità delle quotazioni."
+        ]
+      }
+    },
+    {
+      "id": "global_40_60",
+      "name": "Globale 40/60",
+      "category": "Storici e classici",
+      "description": "Azioni globali + obbligazioni globali investment grade",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3YLTY66",
+      "weights": {
+        "SPYI.DE": 40.0,
+        "EUNA.DE": 60.0
+      },
+      "notes": "Declinazione globale definita per Portfolio Lab; obbligazioni coperte in EUR. Non attribuita a un autore storico.",
+      "model_type": "Allocazione classica, declinazione globale",
+      "test_coverage": {
+        "first": "2017-11-30",
+        "last": "2026-11-30",
+        "months": 108,
+        "warnings": [
+          "Periodo iniziale ridotto per disponibilità delle quotazioni."
+        ]
+      }
+    },
+    {
+      "id": "global_20_80",
+      "name": "Globale 20/80",
+      "category": "Storici e classici",
+      "description": "Azioni globali + obbligazioni globali investment grade",
+      "source_url": "https://www.justetf.com/it/etf-profile.html?isin=IE00B3YLTY66",
+      "weights": {
+        "SPYI.DE": 20.0,
+        "EUNA.DE": 80.0
+      },
+      "notes": "Declinazione globale definita per Portfolio Lab; obbligazioni coperte in EUR. Non attribuita a un autore storico.",
+      "model_type": "Allocazione classica, declinazione globale",
+      "test_coverage": {
+        "first": "2017-11-30",
+        "last": "2026-11-30",
+        "months": 108,
+        "warnings": [
+          "Periodo iniziale ridotto per disponibilità delle quotazioni."
+        ]
+      }
+    },
+    {
+      "id": "buffett",
+      "name": "Buffett 90/10",
+      "category": "Storici e classici",
+      "description": "90% S&P 500 e 10% governativi USA a breve",
+      "source_url": "https://www.berkshirehathaway.com/letters/2013ltr.pdf",
+      "weights": {
+        "CSSPX.MI": 90.0,
+        "SHY": 10.0
+      },
+      "notes": "Istruzioni del 2013; Treasury 1-3 anni come approssimazione della componente a breve.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "three_fund",
+      "name": "Bogleheads Three-Fund 40/20/40",
+      "category": "Storici e classici",
+      "description": "Azioni USA, azioni non USA, bond USA",
+      "source_url": "https://www.bogleheads.org/wiki/How_to_build_a_lazy_portfolio",
+      "weights": {
+        "VTI": 40.0,
+        "VXUS": 20.0,
+        "BND": 40.0
+      },
+      "notes": "Three-Fund non ha pesi unici; questa è una declinazione 40/20/40, non una prescrizione ufficiale.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "permanent",
+      "name": "Harry Browne Permanent Portfolio",
+      "category": "Storici e classici",
+      "description": "Quattro componenti equiponderate",
+      "source_url": "https://portfoliocharts.com/portfolios/permanent-portfolio/?home=usa",
+      "weights": {
+        "VTI": 25.0,
+        "IS04.DE": 25.0,
+        "BIL": 25.0,
+        "PHAU.MI": 25.0
+      },
+      "notes": "Versione USA. T-bill rappresentano liquidità USA; oro tramite ETC; Treasury 20+ anni.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "all_seasons",
+      "name": "Dalio / Robbins All Seasons",
+      "category": "Storici e classici",
+      "description": "Azioni USA, Treasury lunghi e intermedi, oro e commodity",
+      "source_url": "https://portfoliocharts.com/portfolios/all-seasons-portfolio/?home=usa",
+      "weights": {
+        "VTI": 30.0,
+        "IS04.DE": 40.0,
+        "SXRM.DE": 15.0,
+        "PHAU.MI": 7.5,
+        "AIGC.MI": 7.5
+      },
+      "notes": "Versione pubblica statica di Tony Robbins; non replica il fondo All Weather istituzionale né la parità di rischio.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "swensen",
+      "name": "David Swensen",
+      "category": "Storici e classici",
+      "description": "Azioni USA e internazionali, REIT, Treasury e TIPS",
+      "source_url": "https://trusteepro.com/wp-content/uploads/2012/09/Keep-It-Simple-Says-Yales-Top-Investor.pdf",
+      "weights": {
+        "VTI": 30.0,
+        "VEA": 15.0,
+        "EIMI.MI": 5.0,
+        "VNQ": 20.0,
+        "SXRM.DE": 15.0,
+        "IUST.DE": 15.0
+      },
+      "notes": "Allocazione divulgativa per investitori individuali (non il fondo Yale); governativi USA intermedi come proxy.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "ivy",
+      "name": "Meb Faber Ivy Portfolio - statico",
+      "category": "Storici e classici",
+      "description": "Cinque componenti equiponderate",
+      "source_url": "https://mebfaber.com/2013/07/31/asset-allocation-strategies-2/",
+      "weights": {
+        "VTI": 20.0,
+        "VEA": 20.0,
+        "SXRM.DE": 20.0,
+        "VNQ": 20.0,
+        "AIGC.MI": 20.0
+      },
+      "notes": "Asset allocation statica; nessun filtro di trend following.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "us6040",
+      "name": "Classico USA 60/40",
+      "category": "Storici e classici",
+      "description": "60% azioni USA, 40% obbligazioni governative USA intermedie",
+      "source_url": "https://portfoliocharts.com/portfolios/classic-60-40-portfolio/?home=usa",
+      "weights": {
+        "CSSPX.MI": 60.0,
+        "SXRM.DE": 40.0
+      },
+      "notes": "Variante statica USA; distinta dal Globale 60/40.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "golden_butterfly",
+      "name": "Golden Butterfly",
+      "category": "Modelli esterni",
+      "description": "Cinque componenti equiponderate",
+      "source_url": "https://portfoliocharts.com/portfolios/golden-butterfly-portfolio/?home=usa",
+      "weights": {
+        "CSSPX.MI": 20.0,
+        "ZPRV.DE": 20.0,
+        "IS04.DE": 20.0,
+        "SHY": 20.0,
+        "PHAU.MI": 20.0
+      },
+      "notes": "Portfolio Charts, versione USA; S&P 500 proxy large cap, small cap value weighted, oro ETC.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "golden_ratio",
+      "name": "Golden Ratio - variante Portfolio Charts",
+      "category": "Modelli esterni",
+      "description": "Large growth, small value, Treasury lunghi e brevi, oro e commodity",
+      "source_url": "https://portfoliocharts.com/portfolios/golden-ratio-portfolio/?home=usa",
+      "weights": {
+        "VUG": 21.0,
+        "ZPRV.DE": 21.0,
+        "IS04.DE": 26.0,
+        "BIL": 6.0,
+        "PHAU.MI": 16.0,
+        "AIGC.MI": 10.0
+      },
+      "notes": "Variante pubblicata da Portfolio Charts: commodity al posto dei managed futures del modello originale.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "pinwheel",
+      "name": "Pinwheel - variante Europa",
+      "category": "Modelli esterni",
+      "description": "Azioni regionali e small value, bond EUR, REIT USA e oro",
+      "source_url": "https://portfoliocharts.com/portfolios/pinwheel-portfolio/?home=ita",
+      "weights": {
+        "VEUR.AS": 15.0,
+        "ZPRX.DE": 10.0,
+        "CSSPX.MI": 15.0,
+        "EIMI.MI": 10.0,
+        "SXRP.DE": 15.0,
+        "C3M.PA": 10.0,
+        "VNQ": 15.0,
+        "PHAU.MI": 10.0
+      },
+      "notes": "Adattamento alla prospettiva Italia di Portfolio Charts: Europa anziché singolo paese; governativi EUR intermedi 3-7 anni.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "weird",
+      "name": "Weird Portfolio",
+      "category": "Modelli esterni",
+      "description": "Small cap, Treasury lunghi, REIT USA e internazionali, oro",
+      "source_url": "https://portfoliocharts.com/portfolios/weird-portfolio/?home=usa",
+      "weights": {
+        "ZPRV.DE": 20.0,
+        "SCZ": 20.0,
+        "IS04.DE": 20.0,
+        "VNQ": 10.0,
+        "VNQI": 10.0,
+        "PHAU.MI": 20.0
+      },
+      "notes": "Mantiene la ripartizione 10/10 dei REIT USA/internazionali del modello; Portfolio Charts li aggrega. SCZ esclude Canada.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "core_four",
+      "name": "Core Four - Classic",
+      "category": "Modelli esterni",
+      "description": "Azioni USA, sviluppate non USA, Treasury intermedi e REIT",
+      "source_url": "https://portfoliocharts.com/portfolios/core-four-portfolio/?home=usa",
+      "weights": {
+        "CSSPX.MI": 48.0,
+        "VEA": 24.0,
+        "SXRM.DE": 20.0,
+        "VNQ": 8.0
+      },
+      "notes": "Variante Classic esposta da Portfolio Charts; proxy S&P 500 e governativi USA.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "coffeehouse",
+      "name": "Coffeehouse Portfolio",
+      "category": "Modelli esterni",
+      "description": "Tilt value e small cap; 40% obbligazioni USA intermedie",
+      "source_url": "https://portfoliocharts.com/portfolios/coffeehouse-portfolio/?home=usa",
+      "weights": {
+        "CSSPX.MI": 10.0,
+        "VTV": 10.0,
+        "IUS3.DE": 10.0,
+        "ZPRV.DE": 10.0,
+        "VEA": 10.0,
+        "VNQ": 10.0,
+        "SXRM.DE": 40.0
+      },
+      "notes": "Proxy Treasury per obbligazioni intermedie; ETF sviluppati ex USA per azioni internazionali.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "no_brainer",
+      "name": "Bernstein No-Brainer",
+      "category": "Modelli esterni",
+      "description": "Quattro classi equiponderate",
+      "source_url": "https://www.lazyportfolioetf.com/allocation/bill-bernstein-no-brainer/",
+      "weights": {
+        "CSSPX.MI": 25.0,
+        "IUS3.DE": 25.0,
+        "VXUS": 25.0,
+        "SHY": 25.0
+      },
+      "notes": "Variante LazyPortfolioETF; S&P 500 per large cap USA, VXUS all-cap per azioni non USA, anziché VEU large/mid.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "merriman",
+      "name": "Merriman Worldwide Four Fund",
+      "category": "Modelli esterni",
+      "description": "Quattro blocchi azionari, tilt value e small cap",
+      "source_url": "https://www.paulmerriman.com/sound-investing-posts/small-cap-value-still-the-best-bonds-and-2-funds-for-life-qanda",
+      "weights": {
+        "CSSPX.MI": 25.0,
+        "EFV": 25.0,
+        "SCZ": 25.0,
+        "ZPRV.DE": 25.0
+      },
+      "notes": "Versione worldwide, ETF EAFE (esclude Canada); small cap value weighted USA.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "swedroe",
+      "name": "Larry Swedroe - Simple",
+      "category": "Modelli esterni",
+      "description": "Tilt value/small cap ed obbligazioni inflation-linked a breve",
+      "source_url": "https://portfolioeinstein.com/larry-swedroe-portfolio/",
+      "weights": {
+        "VTV": 15.0,
+        "ZPRV.DE": 15.0,
+        "IUS3.DE": 13.0,
+        "EIMI.MI": 4.0,
+        "EFV": 13.0,
+        "VTIP": 40.0
+      },
+      "notes": "Versione Simple del sito, diversa dal Larry Portfolio 30/70.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    },
+    {
+      "id": "lazy8020",
+      "name": "All Country World 80/20 - LazyPortfolioETF",
+      "category": "Modelli esterni",
+      "description": "Azioni globali, bond USA, internazionali e emergenti",
+      "source_url": "https://www.lazyportfolioetf.com/comparison/all-country-world-80-20-vs-gold/",
+      "weights": {
+        "VT": 80.0,
+        "BND": 10.0,
+        "BNDX": 7.0,
+        "EMB": 3.0
+      },
+      "notes": "Composizione del modello USD; BNDX copre verso USD, non verso EUR. Strumenti USA non UCITS.",
+      "model_type": "Replica con strumenti rappresentativi",
+      "test_coverage": {
+        "first": "2017-01-31",
+        "last": "2026-11-30",
+        "months": 118,
+        "warnings": []
+      }
+    }
+  ]
+}

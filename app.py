@@ -7,15 +7,17 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from engine import (VERSION, COLS, DEFAULT_ROWS, METHOD, HORIZONS, parse_portfolios,
-                    align_monthly, simulate, relative_metrics, recap, build_payload, export_excel)
+                    align_monthly, simulate, relative_metrics, recap_many, build_payload_many, export_excel_many, comparisons, export_frames)
 from data_source import yahoo_prices, csv_prices
 from etf_catalog import (discover, starter_rows, valid_isin, parse_query, profile_url,
                          manual_listing, registry_record, JUSTETF_SCREENER)
 
 from portfolio_state import (new_workspace, new_item, default_settings, materialize, duplicate, equalize, add_item,
-                             dump_config, load_config, validate_instrument, item_kind, REBALANCES, SOURCES)
+                             dump_config, load_config, validate_instrument, item_kind, REBALANCES, SOURCES,
+                             materialize_benchmarks, default_registry, migrate_workspace)
+from benchmark_library import (MODELS, INSTRUMENTS, CATEGORIES, MAX_BENCHMARKS, MAX_SAVED, model_slot, custom_slot, clone_custom, unique_name, provenance)
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "4.0.0"
 
 st.set_page_config(page_title="ETF Portfolio Lab",page_icon="📊",layout="wide")
 st.markdown("""
@@ -61,46 +63,33 @@ def metric_table(data,defs):
     return pd.DataFrame({name:{label:fmt(m.get(k,np.nan),kind) for k,(label,kind) in defs.items()}
                          for name,m in data.items()}).T
 
-def chart(results,column,ytitle,multiplier=1,benchmark=None,benchmark_name=None,zero=False):
+BENCH_COLORS=["#C8D4E8","#EF9CDA","#E2D485"]
+
+def chart(results,column,ytitle,multiplier=1,benchmarks=None,zero=False):
     fig=go.Figure()
     for i,(name,r) in enumerate(results.items()):
         fig.add_scatter(x=r.path.index,y=r.path[column]*multiplier,name=name,mode="lines",
                         line=dict(color=COLORS[i%len(COLORS)],width=2.2),connectgaps=False)
-    if benchmark:
-        fig.add_scatter(x=benchmark.path.index,y=benchmark.path[column]*multiplier,
-                        name=f"Benchmark · {benchmark_name}",mode="lines",
-                        line=dict(dash="dash",color="#888888",width=2))
+    for i,(name,r) in enumerate((benchmarks or {}).items()):
+        fig.add_scatter(x=r.path.index,y=r.path[column]*multiplier,
+                        name=f"Benchmark · {name}",mode="lines",
+                        line=dict(dash=["dash","dashdot","longdash"][i],color=BENCH_COLORS[i],width=2))
     fig.update_layout(height=365,margin=dict(l=12,r=12,t=12,b=10),hovermode="x unified",
                       yaxis_title=ytitle,legend=dict(orientation="h",y=-.2),
                       xaxis=dict(showgrid=False),yaxis=dict(zeroline=zero))
     return fig
 
-def zipped_csv(results,bench_name,bench,prices,metadata,params,coverage,warnings):
+def zipped_csv(results,benchmarks,prices,metadata,params,coverage,warnings):
     out=io.BytesIO()
-    all_res=list(results.items())+([(f"Benchmark · {bench_name}",bench)] if bench else [])
     with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:
-        def add(name,df): z.writestr(name,df.to_csv().encode("utf-8-sig"))
-        add("metriche.csv",pd.DataFrame({n:r.metrics for n,r in results.items()}).T)
-        add("prezzi_EUR.csv",prices)
-        add("fonti.csv",pd.DataFrame([{**v,**coverage.get(t,{}),"ticker":t} for t,v in metadata.items()]))
-        add("parametri.csv",pd.Series(params).to_frame("value"))
-        add("metodologia.csv",pd.Series(METHOD).to_frame("value"))
-        add("avvisi.csv",pd.DataFrame({"warning":warnings}))
-        add("pesi.csv",pd.DataFrame([{"series":i+1,"name":n,"role":"benchmark" if bench and i==len(all_res)-1 else "portfolio",
-                                    "ticker":t,"weight":w} for i,(n,r) in enumerate(all_res) for t,w in r.weights.items()]))
-        for i,(n,r) in enumerate(all_res,1):
-            add(f"serie_{i:02d}.csv",r.path)
-            add(f"rolling_{i:02d}.csv",pd.DataFrame(r.rolling).T)
-            add(f"correlazioni_{i:02d}.csv",pd.DataFrame(r.diagnostics["correlation"]))
-            add(f"annuali_{i:02d}.csv",pd.DataFrame(r.annual).T)
-            add(f"rischio_{i:02d}.csv",pd.DataFrame({"weight":r.weights,"variance_contribution":r.diagnostics["target_risk_contribution"],
-                                                       "asset_cagr":r.diagnostics["asset_cagr"]}))
-        summary=recap(results,bench,params["risk_free"])
-        add("recap.csv",pd.DataFrame([{"name":n,"type":kind,"text":v} for n,item in summary["portfolios"].items()
-                         for kind,values in item.items() for v in values]+[{"name":"Confronto","type":"conclusion","text":summary["conclusion"]}]))
-        if bench:
-            add("benchmark.csv",pd.DataFrame({n:relative_metrics(r,bench,params["risk_free"]) for n,r in results.items()}).T)
-            add("metriche_benchmark.csv",pd.DataFrame([bench.metrics],index=[bench_name]))
+        for name,frame,index in export_frames(results,benchmarks,prices,metadata,params,coverage,warnings):
+            # Prevent spreadsheet formula injection from user-provided text.
+            def safe(v):
+                return "'"+v if isinstance(v,str) and v.startswith(("=","+","-","@","\t","\r")) else v
+            frame=frame.map(safe)
+            if index: frame.index=frame.index.map(safe)
+            frame.columns=frame.columns.map(safe)
+            z.writestr(name.replace(" ","_")+".csv",frame.to_csv(index=index).encode("utf-8-sig"))
     return out.getvalue()
 
 st.title("Portfolio Lab")
@@ -109,10 +98,16 @@ ss=st.session_state
 if "lab_workspace" not in ss:
     ss.lab_workspace=new_workspace()
     ss.lab_settings=default_settings()
-    ss.instrument_registry={r["ticker"]:r for r in starter_rows()}
+    ss.instrument_registry=default_registry()
     ss.lab_revision=0
     ss.settings_revision=0
     ss.search_target=None
+if "benchmarks" not in ss.lab_workspace:
+    migrate_workspace(ss.lab_workspace)
+    ss.instrument_registry={**default_registry(),**ss.instrument_registry}
+    ss.lab_revision+=1
+    ss.search_target=None
+    ss.pop("run",None); ss.pop("json_export",None)
 workspace=ss.lab_workspace
 registry=ss.instrument_registry
 settings=ss.lab_settings
@@ -127,7 +122,7 @@ def structural_change():
 
 def set_count():
     workspace["count"]=ss[f"count_{rev}"]
-    if ss.search_target not in [s["id"] for s in workspace["slots"][:workspace["count"]]]+["benchmark"]:
+    if ss.search_target not in [s["id"] for s in workspace["slots"][:workspace["count"]]]+[s["id"] for s in workspace["benchmarks"]]:
         ss.search_target=None
         ss.pop("search_hit",None)
 
@@ -177,7 +172,7 @@ with st.expander("Configurazioni e portafogli di esempio"):
             ss.pop("run",None); ss.pop("json_export",None)
             structural_change()
         except (ValueError,TypeError) as exc: st.error(f"Importazione non riuscita: {exc}")
-    st.caption("Il JSON configurazione include le cinque schede, anche quelle nascoste, benchmark e parametri PAC; non include prezzi né risultati. Per fonte CSV, ricarica il CSV dei prezzi dopo l'importazione.")
+    st.caption("Il JSON configurazione include le cinque schede, anche quelle nascoste, benchmark attivi e salvati, e parametri PAC; non include prezzi né risultati. Per fonte CSV, ricarica il CSV dei prezzi dopo l'importazione.")
     replace=st.checkbox("Confermo di sostituire le composizioni con gli esempi",key=f"example_confirm_{rev}")
     if st.button("Carica esempi A/B/C",disabled=not replace,key=f"examples_{rev}"):
         example=new_workspace(); example["count"]=3
@@ -185,8 +180,9 @@ with st.expander("Configurazioni e portafogli di esempio"):
         for slot,name in zip(example["slots"],names):
             slot["name"]=name
             slot["items"]=[new_item(t,w) for n,t,w in DEFAULT_ROWS if n==name]
-        example["benchmark"]="SWDA.MI"
-        registry.update({r["ticker"]:r for r in starter_rows()})
+        example["benchmarks"]=[model_slot("world")]
+        example["saved_benchmarks"]=workspace["saved_benchmarks"]
+        registry.update(default_registry())
         ss.lab_workspace=example
         structural_change()
 
@@ -202,16 +198,15 @@ def register_item(item,user_confirmed):
         if existing.get("isin") and record.get("isin") and existing["isin"]!=record["isin"]:
             raise ValueError("Il ticker è già associato a un ISIN diverso.")
         if item_kind(existing)!=item_kind(record): raise ValueError("Tipo di strumento in conflitto con il catalogo.")
-        if not record.get("isin") or (existing.get("confirmed") and not record.get("confirmed")): record=existing
+        if not record.get("isin") or existing.get("confirmed"): record=existing
     return record
 
 def candidate_label(item):
     return " · ".join([item["ticker"],item.get("isin") or "ISIN n/d",item.get("exchange") or "borsa da verificare",
                         item.get("currency") or "valuta da verificare",item.get("name") or item["ticker"]])
 
-def render_search(target,slot=None):
+def render_search(target,slot,is_benchmark=False):
     if ss.search_target!=target: return
-    is_benchmark=slot is None
     epoch=ss.search_epoch
     with st.container(border=True):
         st.markdown("**Cerca uno strumento**")
@@ -228,6 +223,18 @@ def render_search(target,slot=None):
             try:
                 with st.spinner("Ricerca delle quotazioni..."):
                     candidates,notes,isin=lookup(query.strip())
+                    # The verified static catalog supplements live discovery.
+                    mode,q=parse_query(query.strip())
+                    local=[r for r in INSTRUMENTS.values() if (r["isin"]==q if mode=="isin" else all(term in f"{r['name']} {r['ticker']} {r['isin']}".casefold() for term in q.casefold().split()))]
+                    merged={r["ticker"]:r for r in candidates}
+                    for r in local:
+                        older=merged.get(r["ticker"])
+                        if older and older.get("isin") and older["isin"]!=r["isin"]:
+                            notes.append(f"{r['ticker']}: conflitto tra catalogo locale e ricerca esterna. Verifica prima di utilizzare la quotazione.")
+                            merged[r["ticker"]]={**r,"confirmed":False,"identity_status":"Conflitto tra fonti: conferma necessaria"}
+                        else:
+                            merged[r["ticker"]]=r
+                    candidates=list(merged.values())
                 ss.search_hit={"query":query.strip(),"items":candidates,"notes":notes,"isin":isin,"id":uuid4().hex}
             except Exception as exc: st.error(f"Ricerca non completata: {exc}")
         hit=ss.get("search_hit")
@@ -278,13 +285,12 @@ def render_search(target,slot=None):
         if slot is not None:
             remaining=max(0.,100.-sum(x["weight"] for x in slot["items"]))
             weight=st.number_input("Peso da assegnare (%)",0.,100.,float(round(remaining,2)),step=.01,format="%.2f",key=f"add_weight_{hit['id']}")
-        if st.button("Usa come benchmark" if is_benchmark else "Aggiungi al portafoglio",
+        if st.button("Aggiungi al benchmark" if is_benchmark else "Aggiungi al portafoglio",
                      type="primary",disabled=failed or (verify and not confirmed),key=f"add_{hit['id']}"):
             try:
                 record=register_item(chosen,confirmed)
                 validate_instrument(record,is_benchmark)
-                if slot is None: workspace["benchmark"]=record["ticker"]
-                else: add_item(slot,record,weight,registry)
+                add_item(slot,record,weight,registry,is_benchmark)
                 registry[record["ticker"]]=record
                 structural_change()
             except ValueError as exc: st.error(str(exc))
@@ -329,36 +335,113 @@ for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
 
 with st.container(border=True):
     st.subheader("Benchmark")
-    benchmark=workspace["benchmark"]
-    if benchmark:
-        record=registry[benchmark]
-        st.write(record.get("name",benchmark))
-        st.caption(f"{benchmark} · {record.get('isin') or 'ISIN n/d'}")
-    else: st.caption("Facoltativo. Confronta sullo stesso calendario e con gli stessi versamenti.")
-    a,b=st.columns([2,1])
-    a.button("Scegli benchmark" if not benchmark else "Cambia benchmark",key=f"open_benchmark_{rev}",on_click=open_search,args=("benchmark",))
-    if b.button("Rimuovi benchmark",disabled=not benchmark,key=f"clear_benchmark_{rev}"):
-        workspace["benchmark"]=""; structural_change()
-    render_search("benchmark")
-
+    active=workspace["benchmarks"]; saved=workspace["saved_benchmarks"]
+    if ss.get("benchmark_saved_message"): st.success(ss.pop("benchmark_saved_message"))
+    st.caption(f"{len(active)} / {MAX_BENCHMARKS} benchmark attivi. Facoltativi: stessi flussi, periodo e regola di ribilanciamento dei portafogli.")
+    category=st.radio("Origine benchmark",CATEGORIES,horizontal=True,key="benchmark_category")
+    if category!="Personalizzati":
+        models=[m for m in MODELS.values() if m["category"]==category]
+        mid=st.selectbox("Scegli un modello",[m["id"] for m in models],format_func=lambda x:MODELS[x]["name"],key=f"benchmark_model_{rev}_{category}")
+        m=MODELS[mid]
+        st.write(m["description"])
+        st.caption(m["model_type"])
+        if m.get("test_coverage"): st.caption("Test isolato reale: "+m["test_coverage"]["first"]+" → "+m["test_coverage"]["last"]+" (EUR, verifica del 29/12/2026).")
+        if m["notes"]: st.info(m["notes"])
+        st.link_button("Fonte del modello",m["source_url"])
+        rows=[{"Strumento":INSTRUMENTS[t]["name"],"ISIN":INSTRUMENTS[t]["isin"],"Ticker":t,"Peso %":w,"Struttura":INSTRUMENTS[t]["structure"],"Prima data dal 2017":INSTRUMENTS[t].get("history_first","Da verificare")} for t,w in m["weights"].items()]
+        st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
+        if any(INSTRUMENTS[t]["structure"]=="USA" for t in m["weights"]): st.caption("ETF quotati USA non UCITS: proxy per il backtest, non garanzia di acquistabilità in UE.")
+        if st.button("Aggiungi benchmark",disabled=len(active)>=MAX_BENCHMARKS or any(s.get("model_id")==mid or s["name"].casefold()==m["name"].casefold() for s in active),key=f"add_model_{rev}"):
+            active.append(model_slot(mid)); structural_change()
+    else:
+        if st.button("Nuovo benchmark personalizzato",disabled=len(active)>=MAX_BENCHMARKS,key=f"add_custom_{rev}"):
+            active.append(custom_slot(unique_name("Benchmark personalizzato",active))); structural_change()
+        if saved:
+            saved_id=st.selectbox("Benchmark salvati",[s["id"] for s in saved],format_func=lambda i:next(s["name"] for s in saved if s["id"]==i),key=f"saved_select_{rev}")
+            sel=next(s for s in saved if s["id"]==saved_id)
+            a,b=st.columns(2)
+            if a.button("Carica benchmark salvato",disabled=len(active)>=MAX_BENCHMARKS,key=f"load_saved_{rev}"):
+                active.append(custom_slot(unique_name(sel["name"],active),sel["items"],sel.get("derived_from"))); structural_change()
+            if b.button("Elimina da salvati",key=f"delete_saved_{rev}"):
+                saved.remove(sel); structural_change()
+        st.caption("I modelli salvati restano nella sessione. Scarica il JSON configurazione per riutilizzarli dopo aver chiuso l'app.")
+    for slot in active:
+        sid=slot["id"]; preset=slot.get("model_id")
+        with st.container(border=True):
+            if preset:
+                st.markdown("#### "+slot["name"])
+                m=MODELS[preset]
+                st.caption(f"{m['category']} · {m['model_type']}")
+                if m["notes"]: st.caption(m["notes"])
+                st.link_button("Fonte",m["source_url"])
+            else:
+                nk=f"benchmark_name_{sid}_{rev}"
+                st.text_input("Nome benchmark",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
+                if slot.get("derived_from"): st.caption("Derivato da "+MODELS[slot["derived_from"]]["name"]+" · composizione modificabile")
+            for item in slot["items"]:
+                r=registry[item["ticker"]]; iid=item["id"]
+                if preset:
+                    st.write(f"**{item['weight']:g}%** · {r['name']} · {r['isin']} · {item['ticker']}")
+                else:
+                    a,b,c=st.columns([5,2,1])
+                    a.write(r["name"]); a.caption(f"{r.get('isin') or 'ISIN n/d'} · {item['ticker']}")
+                    wk=f"bench_weight_{iid}_{rev}"
+                    b.number_input("Peso benchmark (%)",0.,100.,float(item["weight"]),step=.01,format="%.2f",key=wk,on_change=edit_weight,args=(item,wk))
+                    if c.button("✕",help=f"Rimuovi {item['ticker']}",key=f"bench_rem_{iid}_{rev}"):
+                        slot["items"].remove(item); structural_change()
+            total=sum(x["weight"] for x in slot["items"])
+            if not preset:
+                st.progress(min(max(total/100,0.),1.),text=f"Peso totale: {total:.2f}% / 100%")
+                a,b,c=st.columns([2,1,1])
+                a.button("Aggiungi strumento al benchmark",key=f"bench_open_{sid}_{rev}",on_click=open_search,args=(sid,))
+                if b.button("Equipondera benchmark",disabled=not slot["items"],key=f"bench_eq_{sid}_{rev}"):
+                    equalize(slot); structural_change()
+                if c.button("Salva / aggiorna",key=f"bench_save_{sid}_{rev}",disabled=not slot["items"]):
+                    try:
+                        from portfolio_state import _materialize_slots
+                        _materialize_slots([slot],registry,True)
+                        old=next((x for x in saved if x["name"].strip().casefold()==slot["name"].strip().casefold()),None)
+                        if old is None and len(saved)>=MAX_SAVED: raise ValueError("Massimo 50 benchmark salvati.")
+                        if old: saved.remove(old)
+                        saved.append(custom_slot(slot["name"].strip(),slot["items"],slot.get("derived_from")))
+                        ss.benchmark_saved_message="Salvato nella sessione. Scarica il JSON configurazione per conservarlo."
+                        structural_change()
+                    except ValueError as exc: st.error(str(exc))
+                render_search(sid,slot,True)
+            a,b=st.columns(2)
+            if a.button("Duplica come personalizzato",key=f"bench_dup_{sid}_{rev}",disabled=len(active)>=MAX_BENCHMARKS):
+                active.append(clone_custom(slot,active)); structural_change()
+            if b.button("Rimuovi benchmark",key=f"bench_del_{sid}_{rev}"):
+                active.remove(slot); structural_change()
+            if source=="Yahoo Finance":
+                dates=[registry[i["ticker"]].get("history_first") for i in slot["items"] if i["weight"]>0]
+                if dates and all(dates):
+                    earliest=max(dates)
+                    st.caption(f"Prima data osservata dal 2017 (quotazione più recente): {earliest}. Copertura effettiva verificata durante il backtest.")
+                    if str(start)<earliest and earliest>"2017-01-03": st.warning("Lo storico selezionato può accorciare il periodo comune.")
+            if any(registry[i["ticker"]].get("structure")=="USA" for i in slot["items"]): st.caption("Contiene ETF USA non UCITS, usati per analisi storica.")
 try:
-    portfolios=materialize(workspace,registry); valid=True
-    st.success(f"{len(portfolios)} portafogli validi · {len(set(t for w in portfolios.values() for t in w))} ticker distinti")
+    portfolios=materialize(workspace,registry)
+    benchmark_weights=materialize_benchmarks(workspace,registry)
+    if {n.casefold() for n in portfolios}&{f"benchmark · {n}".casefold() for n in benchmark_weights}:
+        raise ValueError("Nome portafoglio in conflitto con un'etichetta benchmark; rinominalo.")
+    valid=True
+    st.success(f"{len(portfolios)} portafogli validi · {len(benchmark_weights)} benchmark validi")
 except ValueError as exc:
-    portfolios={}; valid=False
+    portfolios={}; benchmark_weights={}; valid=False
     st.warning(str(exc))
-selected_tickers=sorted(set(t for w in portfolios.values() for t in w)|({benchmark} if benchmark else set()))
+selected_tickers=sorted({t for w in [*portfolios.values(),*benchmark_weights.values()] for t in w})
 identities={t:registry[t] for t in selected_tickers}
 if end<=start or initial+payment<=0:
     st.warning("Verifica date e flussi: data finale successiva a quella iniziale e almeno un flusso positivo.")
     valid=False
-if benchmark and item_kind(registry[benchmark])=="INDEX":
-    st.caption("Un indice non è direttamente investibile; il suo rendimento può non includere dividendi. Per un confronto PAC realistico preferisci un ETF rappresentativo.")
-
+if any(item_kind(registry[t])=="INDEX" for w in benchmark_weights.values() for t in w):
+    st.caption("Un indice non è direttamente investibile; il suo rendimento può non includere dividendi.")
+definitions={s["name"].strip():{**provenance(s),"weights_percent":{x["ticker"]:x["weight"] for x in s["items"]}} for s in workspace["benchmarks"]}
 params={"requested_start":str(start),"requested_end":str(end),"initial":initial,"monthly_payment":payment,
-        "rebalance":rebalance,"risk_free":risk_free,"currency":"EUR","price_source":source,"benchmark":benchmark or None,"app_version":APP_VERSION}
+        "rebalance":rebalance,"risk_free":risk_free,"currency":"EUR","price_source":source,"benchmark_definitions":definitions,"app_version":APP_VERSION}
 import hashlib
-config_sig=repr((portfolios,params,identities,hashlib.sha256(upload.getvalue()).hexdigest() if upload else None))
+config_sig=repr((portfolios,benchmark_weights,params,identities,hashlib.sha256(upload.getvalue()).hexdigest() if upload else None))
 # Never render an earlier calculation after the input configuration changes.
 # Also invalidate sessions migrated from v2.0.0 (they have no per-run ID).
 previous_run=st.session_state.get("run")
@@ -380,7 +463,7 @@ if st.button("Esegui backtest",type="primary",use_container_width=True,
             for t,m in meta.items():
                 actual=m.get("instrument_type")
                 if actual:
-                    validate_instrument({"type":actual},t==benchmark and not any(t in w for w in portfolios.values()))
+                    validate_instrument({"type":actual},not any(t in w for w in portfolios.values()))
                     if item_kind({"type":actual})!=item_kind(identities[t]):
                         raise ValueError(f"{t}: tipo dichiarato diverso da quello restituito da Yahoo. Correggi la selezione.")
             # Attach identity provenance without replacing Yahoo's actual
@@ -389,15 +472,17 @@ if st.button("Esegui backtest",type="primary",use_container_width=True,
                      "identity_source":identities[t].get("identity_source") or "Ticker inserito manualmente",
                      "identity_status":identities[t].get("identity_status") or "ISIN non disponibile",
                      "instrument_kind":item_kind(identities[t]),
-                     "justetf_url":identities[t].get("justetf_url") or None}
+                     "justetf_url":identities[t].get("justetf_url") or None,
+                     "structure":identities[t].get("structure"),"source_url":identities[t].get("source_url")}
                   for t,m in meta.items()}
             prices,coverage,warnings=align_monthly(series,start,end)
             if source=="CSV in EUR": warnings.append("CSV: valuta e rettifiche sono dichiarate dall'utente, non verificate.")
             if any(x.get("currency_conversion") not in (None,"none (EUR)") for x in meta.values()):
                 warnings.append("Cambio EUR storico applicato alle date comuni; valuta di quotazione diversa dal rischio valutario dei sottostanti.")
             results={n:simulate(prices,w,initial,payment,rebalance,risk_free) for n,w in portfolios.items()}
-            bench=simulate(prices,{benchmark:1.},initial,payment,rebalance,risk_free) if benchmark else None
-            st.session_state.run={"results":results,"bench":bench,"bench_name":benchmark,"prices":prices,
+            benches={n:simulate(prices,w,initial,payment,rebalance,risk_free) for n,w in benchmark_weights.items()}
+            if any(identities[t].get("structure")=="USA" for t in selected_tickers): warnings.append("ETF USA non UCITS: proxy di simulazione; non garanzia di acquistabilità UE. Tutti i risultati sono convertiti in EUR.")
+            st.session_state.run={"results":results,"benchmarks":benches,"prices":prices,
                                   "metadata":meta,"coverage":coverage,"warnings":warnings,"params":params,"sig":config_sig,"run_id":uuid4().hex}
     except Exception as e:
         st.error(f"Backtest non completato: {e}")
@@ -423,10 +508,10 @@ def render_plot(figure,name):
 
 def render_table(frame,name,**kwargs):
     st.dataframe(frame,use_container_width=True,key=result_key(name),**kwargs)
-results=run["results"]; bench=run["bench"]; bn=run["bench_name"]; prices=run["prices"]
+results=run["results"]; benches=run["benchmarks"]; prices=run["prices"]
 meta=run["metadata"]; coverage=run["coverage"]; warnings=run["warnings"]; params=run["params"]; rf=params["risk_free"]
 with st.container(key=result_key("results")):
-    report=recap(results,bench,rf)
+    report=recap_many(results,benches,rf)
     st.divider()
     st.subheader("Risultati")
     st.caption(f"Periodo effettivo comune: {prices.index[0]:%d/%m/%Y} – {prices.index[-1]:%d/%m/%Y} · {len(prices)-1} rendimenti mensili · {params['price_source']}")
@@ -462,35 +547,39 @@ with st.container(key=result_key("results")):
                 for t in item["note"]: st.caption(t)
         st.markdown("#### Metriche")
         all_metrics={n:r.metrics for n,r in results.items()}
-        if bench:
-            key=f"Benchmark · {bn}"
-            while key in all_metrics: key+=" (benchmark)"
-            all_metrics[key]=bench.metrics
+        all_metrics.update({f"Benchmark · {n}":r.metrics for n,r in benches.items()})
         render_table(metric_table(all_metrics,METRICS),"metrics")
         st.caption("CAGR e drawdown su indice TWR indipendente dai versamenti; XIRR considera i flussi effettivi.")
-        if bench:
+        if benches:
             st.markdown("#### Confronto con benchmark")
-            render_table(metric_table({n:relative_metrics(r,bench,rf) for n,r in results.items()},REL),"benchmark_metrics")
+            rows=comparisons(results,benches,rf)
+            df=pd.DataFrame([{"Portafoglio":row["Portafoglio"],"Benchmark":row["Benchmark"],**{label:fmt(row[k],kind) for k,(label,kind) in REL.items()}} for row in rows])
+            render_table(df,"benchmark_metrics",hide_index=True)
+            with st.expander("Recap dei benchmark"):
+                for n,item in report["benchmarks"].items():
+                    st.markdown("**"+n+"**")
+                    for kind in ("pro","contro","note"):
+                        for t in item[kind]: st.write(f"{kind.capitalize()}: {t}")
     with tabs[1]:
         st.markdown("#### Evoluzione del capitale PAC")
-        f=chart(results,"value","EUR",benchmark=bench,benchmark_name=bn)
+        f=chart(results,"value","EUR",benchmarks=benches)
         f.add_scatter(x=next(iter(results.values())).path.index,y=next(iter(results.values())).path.contributed,
                       mode="lines",name="Capitale versato",line=dict(color="#999999",dash="dot"))
         render_plot(f,"capital_pac")
         st.markdown("#### Indice TWR (base 100)")
-        render_plot(chart(results,"index","Indice",benchmark=bench,benchmark_name=bn),"twr_index")
+        render_plot(chart(results,"index","Indice",benchmarks=benches),"twr_index")
         st.markdown("#### Drawdown (chiusure mensili)")
-        render_plot(chart(results,"drawdown","%",100,bench,bn,True),"drawdown")
+        render_plot(chart(results,"drawdown","%",100,benches,True),"drawdown")
         st.markdown("#### Rendimenti mensili")
-        render_plot(chart(results,"twr","%",100,bench,bn,True),"monthly_returns")
+        render_plot(chart(results,"twr","%",100,benches,True),"monthly_returns")
         st.markdown("#### Rendimento / volatilità")
         fig=go.Figure()
         for i,(n,r) in enumerate(results.items()):
             fig.add_scatter(x=[r.metrics["volatility"]*100],y=[r.metrics["cagr"]*100],name=n,
                 mode="markers",marker=dict(size=14,color=COLORS[i%len(COLORS)],symbol="diamond" if n in report["pareto"] else "circle"))
-        if bench:
-            fig.add_scatter(x=[bench.metrics["volatility"]*100],y=[bench.metrics["cagr"]*100],name=f"Benchmark · {bn}",
-                            mode="markers",marker=dict(size=13,symbol="x",color="#999999"))
+        for i,(n,r) in enumerate(benches.items()):
+            fig.add_scatter(x=[r.metrics["volatility"]*100],y=[r.metrics["cagr"]*100],name=f"Benchmark · {n}",
+                            mode="markers",marker=dict(size=13,symbol="x",color=BENCH_COLORS[i]))
         front=sorted([results[n].metrics for n in report["pareto"]],key=lambda m:m["volatility"])
         if len(front)>1:
             fig.add_scatter(x=[m["volatility"]*100 for m in front],y=[m["cagr"]*100 for m in front],
@@ -499,8 +588,9 @@ with st.container(key=result_key("results")):
         render_plot(fig,"risk_return")
         st.caption("Diamanti: portafogli non dominati tra quelli inseriti. Non è una frontiera ottimizzata né una raccomandazione.")
     with tabs[2]:
-        selected=st.selectbox("Portafoglio da analizzare",list(results),key=result_key("diag_selection"))
-        r=results[selected]; d=r.diagnostics
+        diag={**results,**{f"Benchmark · {n}":r for n,r in benches.items()}}
+        selected=st.selectbox("Portafoglio da analizzare",list(diag),key=result_key("diag_selection"))
+        r=diag[selected]; d=r.diagnostics
         c1,c2,c3=st.columns(3)
         c1.metric("Numero strumenti",d["etf_count"]); c2.metric("Numero effettivo per pesi",fmt(d["effective_etfs"],"num"))
         c3.metric("Correlazione media ponderata",fmt(d["weighted_pairwise_correlation"],"num"))
@@ -523,7 +613,7 @@ with st.container(key=result_key("results")):
         else: st.caption("Non definito per varianza nulla.")
         st.caption("Contributi alla varianza ai pesi obiettivo, basati sulla covarianza storica (possono essere negativi). Non sono esposizioni ai titoli sottostanti.")
     with tabs[3]:
-        all_res=list(results.items())+([(f"Benchmark · {bn}",bench)] if bench else [])
+        all_res=list(results.items())+[(f"Benchmark · {n}",r) for n,r in benches.items()]
         years=st.selectbox("Finestra rolling (anni)",[h//12 for h in HORIZONS],index=1,key=result_key("rolling_window"))
         h=years*12
         fig=go.Figure()
@@ -533,7 +623,7 @@ with st.container(key=result_key("results")):
             tables.append({"Portafoglio":n,"Finestre":info["windows"],"Min":fmt(info["min"]),"Mediana":fmt(info["median"]),
                            "Max":fmt(info["max"]),"Positive":fmt(info["positive_fraction"])})
             rr=r.rolling_series[h]
-            if len(rr): fig.add_scatter(x=rr.index,y=rr*100,name=n,mode="lines",line=dict(color=COLORS[i%len(COLORS)]))
+            if len(rr): fig.add_scatter(x=rr.index,y=rr*100,name=n,mode="lines",line=dict(color=COLORS[i%len(COLORS)] if i<len(results) else BENCH_COLORS[i-len(results)],dash="solid" if i<len(results) else ["dash","dashdot","longdash"][i-len(results)]))
         render_table(pd.DataFrame(tables),"rolling_table",hide_index=True)
         if fig.data:
             fig.update_layout(height=370,yaxis_title="CAGR finestra (%)",legend=dict(orientation="h",y=-.2),hovermode="x unified")
@@ -553,7 +643,7 @@ with st.container(key=result_key("results")):
         st.caption("I pulsanti creano file autonomi. Nessun dato viene inviato a ChatGPT o a servizi di AI.")
         detail=st.checkbox("Includi nel JSON anche valori e rendimenti mensili",value=False,key=result_key("json_detail"))
         if st.button("Genera JSON per ChatGPT",type="primary",use_container_width=True,key=result_key("json_generate")):
-            payload=build_payload(results,bn,bench,params,prices,meta,coverage,warnings,detail)
+            payload=build_payload_many(results,benches,params,prices,meta,coverage,warnings,detail)
             st.session_state.json_export={"run_id":run_id,"detail":detail,"payload":payload}
         generated=st.session_state.get("json_export")
         if generated and generated.get("run_id")==run_id and generated["detail"]==detail:
@@ -562,8 +652,8 @@ with st.container(key=result_key("results")):
             st.caption(f"File JSON: {len(payload)/1024:.1f} KB. Puoi allegarlo manualmente a ChatGPT, solo se lo desideri.")
         else:
             st.caption("Il JSON viene creato soltanto quando premi Genera; il download è manuale.")
-        st.download_button("Esporta CSV (ZIP)",zipped_csv(results,bn,bench,prices,meta,params,coverage,warnings),"portfolio_lab_csv.zip","application/zip",use_container_width=True,key=result_key("csv_download"))
-        st.download_button("Esporta Excel",export_excel(results,bn,bench,prices,meta,params,coverage,warnings),
+        st.download_button("Esporta CSV (ZIP)",zipped_csv(results,benches,prices,meta,params,coverage,warnings),"portfolio_lab_csv.zip","application/zip",use_container_width=True,key=result_key("csv_download"))
+        st.download_button("Esporta Excel",export_excel_many(results,benches,prices,meta,params,coverage,warnings),
                            "portfolio_lab.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",use_container_width=True,key=result_key("excel_download"))
         st.markdown("#### Qualità dei dati e fonti")
         render_table(pd.DataFrame([{"Ticker":t,**v,**coverage[t]} for t,v in meta.items()]),"quality",hide_index=True)

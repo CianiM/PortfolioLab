@@ -7,7 +7,9 @@ import re
 from uuid import uuid4
 from etf_catalog import valid_isin, profile_url, starter_rows, instrument_kind
 
-SCHEMA = "portfolio_lab_config/v1"
+from benchmark_library import (MODELS, MAX_BENCHMARKS, MAX_SAVED, catalog_registry, custom_slot, model_slot)
+
+SCHEMA = "portfolio_lab_config/v2"
 LIMIT = 5
 MAX_ITEMS = 100
 REBALANCES = ["Annuale", "Trimestrale", "Mensile", "Nessuno"]
@@ -23,7 +25,7 @@ def new_item(ticker, weight):
     return {"id":uid(),"ticker":ticker,"weight":float(weight)}
 
 def new_workspace():
-    return {"count":1,"slots":[new_slot(i) for i in range(LIMIT)],"benchmark":""}
+    return {"count":1,"slots":[new_slot(i) for i in range(LIMIT)],"benchmarks":[], "saved_benchmarks":[]}
 
 def default_settings():
     return {"start":"2017-01-01","end":date.today().isoformat(),"initial":3000.,
@@ -40,8 +42,10 @@ def validate_instrument(record, benchmark=False):
     if kind not in ({"ETP","STOCK","INDEX"} if benchmark else {"ETP","STOCK"}):
         raise ValueError("Strumento non supportato qui. Usa ETF/ETC/ETN o azioni; indici solo come benchmark. Obbligazioni singole escluse.")
 
-def add_item(slot,record,weight,registry):
-    validate_instrument(record)
+def add_item(slot,record,weight,registry,benchmark=False):
+    validate_instrument(record,benchmark)
+    if benchmark and slot["items"] and (item_kind(record)=="INDEX" or any(item_kind(registry.get(i["ticker"],{}))=="INDEX" for i in slot["items"])):
+        raise ValueError("Un indice può essere solo un benchmark singolo al 100%.")
     ticker=record["ticker"]
     if not ticker_ok(ticker): raise ValueError("Ticker Yahoo non valido.")
     if not math.isfinite(float(weight)) or not 0<=float(weight)<=100: raise ValueError("Peso non valido.")
@@ -75,10 +79,10 @@ def duplicate(workspace,slot_id):
         slots.insert(workspace["count"],slots.pop(idx))
         workspace["count"]+=1
 
-def materialize(workspace,registry):
+def _materialize_slots(slots,registry,benchmark=False):
     result={}; errors=[]
     names=set()
-    for i,slot in enumerate(workspace["slots"][:workspace["count"]],1):
+    for i,slot in enumerate(slots,1):
         name=slot["name"].strip()
         label=name or f"Portafoglio {i}"
         if not name or name.casefold() in names: errors.append(f"{label}: assegna un nome non vuoto e univoco.")
@@ -92,25 +96,43 @@ def materialize(workspace,registry):
             t=item["ticker"]; w=item["weight"]; record=registry.get(t,{})
             try:
                 if not ticker_ok(t) or not math.isfinite(w) or not 0<=w<=100: raise ValueError("Ticker o peso non valido.")
-                validate_instrument(record)
+                validate_instrument(record,benchmark)
                 if t in seen or (record.get("isin") and record["isin"] in ids):
                     raise ValueError("Strumento duplicato.")
                 seen.add(t)
                 if record.get("isin"): ids.add(record["isin"])
             except ValueError as exc: errors.append(f"{label} / {t}: {exc}")
         if total>0 and name: result[name]={x["ticker"]:x["weight"]/total for x in slot["items"] if x["weight"]>0}
-    benchmark=workspace["benchmark"]
-    if benchmark:
-        try:
-            if not ticker_ok(benchmark): raise ValueError("Ticker non valido.")
-            validate_instrument(registry.get(benchmark,{}),True)
-        except ValueError as exc: errors.append(f"Benchmark: {exc}")
+        if benchmark and any(item_kind(registry.get(x["ticker"],{}))=="INDEX" for x in slot["items"]) and len(slot["items"])!=1:
+            errors.append(f"{label}: un indice deve essere l'unico strumento al 100%.")
+        if benchmark and slot.get("model_id"):
+            model=MODELS.get(slot["model_id"])
+            if not model or model["weights"]!={x["ticker"]:x["weight"] for x in slot["items"]} or model["name"]!=name:
+                errors.append(f"{label}: modello del catalogo alterato; duplica in un benchmark personalizzato.")
     if errors: raise ValueError("\n".join(errors))
     return result
 
+def materialize(workspace,registry):
+    return _materialize_slots(workspace["slots"][:workspace["count"]],registry)
+
+def materialize_benchmarks(workspace,registry):
+    slots=workspace["benchmarks"]
+    if len(slots)>MAX_BENCHMARKS: raise ValueError("Massimo 3 benchmark.")
+    return _materialize_slots(slots,registry,True)
+
+def migrate_workspace(workspace):
+    if "benchmarks" not in workspace:
+        b=workspace.pop("benchmark","")
+        workspace["benchmarks"]=[custom_slot(b,[{"ticker":b,"weight":100}])] if b else []
+    workspace.setdefault("saved_benchmarks",[])
+    return workspace
+
+def default_registry():
+    return {**{r["ticker"]:r for r in starter_rows()},**catalog_registry()}
+
 def dump_config(workspace,registry,settings):
-    tickers={x["ticker"] for s in workspace["slots"] for x in s["items"]}
-    if workspace["benchmark"]: tickers.add(workspace["benchmark"])
+    workspace=migrate_workspace(deepcopy(workspace))
+    tickers={x["ticker"] for s in workspace["slots"]+workspace["benchmarks"]+workspace["saved_benchmarks"] for x in s["items"]}
     return json.dumps({"schema":SCHEMA,"workspace":workspace,"instruments":{t:registry[t] for t in sorted(tickers)},
                        "settings":settings},ensure_ascii=False,indent=2,allow_nan=False).encode("utf-8")
 
@@ -128,11 +150,11 @@ def load_config(data):
     if len(data)>1_000_000: raise ValueError("Configurazione troppo grande (massimo 1 MB).")
     try:
         obj=json.loads(data)
-        if obj["schema"]!=SCHEMA: raise ValueError("Schema non riconosciuto: usa il JSON configurazione, non il JSON analisi.")
+        if obj["schema"] not in (SCHEMA,"portfolio_lab_config/v1"): raise ValueError("Schema non riconosciuto: usa il JSON configurazione, non il JSON analisi.")
         w=obj["workspace"]; count=w["count"]
         if type(count) is not int or not 1<=count<=LIMIT or len(w["slots"])!=LIMIT: raise ValueError("Numero di schede non valido.")
-        registry={r["ticker"]:r for r in starter_rows()}
-        if len(obj["instruments"])>LIMIT*MAX_ITEMS+1: raise ValueError("Troppi strumenti.")
+        registry=default_registry()
+        if len(obj["instruments"])>(LIMIT+MAX_BENCHMARKS+MAX_SAVED)*MAX_ITEMS: raise ValueError("Troppi strumenti.")
         for t,r in obj["instruments"].items():
             if not ticker_ok(t) or r["ticker"]!=t: raise ValueError("Ticker non valido.")
             isin=_string(r.get("isin","") or "",12)
@@ -155,12 +177,31 @@ def load_config(data):
                 t=x["ticker"]
                 if t not in obj["instruments"]: raise ValueError(f"{t}: identità mancante.")
                 add_item(dest,registry[t],_number(x["weight"],0,100),registry)
-        b=w["benchmark"]
-        if b:
-            if b not in obj["instruments"]: raise ValueError("Identità benchmark mancante.")
-            validate_instrument(registry[b],True)
-        elif b!="": raise ValueError("Benchmark non valido.")
-        out["benchmark"]=b
+        w=migrate_workspace(w)
+        def import_benchmarks(key,limit):
+            raw=w[key]
+            if not isinstance(raw,list) or len(raw)>limit: raise ValueError("Numero benchmark non valido.")
+            slots=[]
+            for item in raw:
+                name=_string(item["name"],80)
+                m_id=item.get("model_id")
+                derived=item.get("derived_from") or m_id
+                if derived is not None: derived=_string(derived,80)
+                dest=custom_slot(name,derived_from=derived if derived in MODELS else None)
+                if not isinstance(item["items"],list) or len(item["items"])>MAX_ITEMS: raise ValueError("Troppi strumenti nel benchmark.")
+                for x in item["items"]:
+                    t=x["ticker"]
+                    if t not in obj["instruments"]: raise ValueError(f"{t}: identità mancante.")
+                    add_item(dest,registry[t],_number(x["weight"],0,100),registry,True)
+                if m_id and key=="benchmarks":
+                    m=MODELS.get(m_id)
+                    if m and m["name"]==name and m["weights"]=={i["ticker"]:i["weight"] for i in dest["items"]}:
+                        dest=model_slot(m_id)
+                slots.append(dest)
+            return slots
+        out["benchmarks"]=import_benchmarks("benchmarks",MAX_BENCHMARKS)
+        out["saved_benchmarks"]=import_benchmarks("saved_benchmarks",MAX_SAVED)
+        _materialize_slots(out["saved_benchmarks"],registry,True) if out["saved_benchmarks"] else None
         s=obj["settings"]; settings=default_settings()
         for k,min_date in [("start",date(1990,1,1)),("end",date(1990,1,2))]:
             d=date.fromisoformat(s[k])

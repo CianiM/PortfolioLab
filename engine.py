@@ -27,7 +27,7 @@ METHOD = {
     "xirr": "IRR annuale dei flussi datati (365 giorni); ultimo valore come liquidazione teorica.",
     "allocation": "HHI/numero effettivo misurano i pesi degli strumenti, non delle partecipazioni sottostanti. Correlazioni e contributo al rischio sui rendimenti mensili storici ai pesi obiettivo; non misurano sovrapposizione di titoli.",
     "rolling": "Finestre scorrevoli di 12/36/60/120 rendimenti mensili, CAGR della singola finestra; finestre sovrapposte non indipendenti.",
-    "benchmark": "ETF/strumento con gli stessi flussi e calendario; alpha regressivo annualizzato aritmeticamente, beta, tracking error e information ratio sui rendimenti TWR mensili.",
+    "benchmark": "Uno o più benchmark, anche multi-strumento, con gli stessi flussi, ribilanciamento e calendario; alpha regressivo annualizzato aritmeticamente, beta, tracking error e information ratio sui rendimenti TWR mensili.",
     "costs": "Costi interni dei fondi normalmente riflessi nei prezzi; commissioni, spread, imposte e costi FX esclusi. Nessuna previsione.",
     "recap": "Regole deterministiche con soglie illustrative di rilevanza pratica (non test di significatività statistica).",
 }
@@ -387,4 +387,74 @@ def export_excel(results, benchmark_name, benchmark, prices, metadata, params, c
         writer.sheets["Recap"].set_column(2,2,100)
         if benchmark:
             sheet(pd.DataFrame({n:relative_metrics(r,benchmark,params["risk_free"]) for n,r in results.items()}).T,"Benchmark")
+    return buf.getvalue()
+
+def recap_many(results, benchmarks, rf=0.):
+    report=recap(results,None,rf)
+    for name,r in results.items():
+        item=report["portfolios"][name]
+        for bn,b in benchmarks.items():
+            for field,sign,label,fmt in [("cagr",1,"CAGR",".2%"),("volatility",-1,"volatilità",".2%"),("max_drawdown",1,"drawdown",".2%"),("sharpe",1,"Sharpe",".2f")]:
+                a,v=r.metrics[field],b.metrics[field]
+                if not np.isfinite(a) or not np.isfinite(v): continue
+                gap=sign*(a-v)
+                if abs(gap)>=THRESHOLDS[field]:
+                    item["pro" if gap>0 else "contro"].append(f"{label.capitalize()} {'favorevole' if gap>0 else 'sfavorevole'} vs {bn}: {a:{fmt}} vs {v:{fmt}}.")
+                elif field=="cagr":
+                    item["note"].append(f"CAGR vicino a {bn} (scarto sotto la soglia pratica).")
+    if len(results)==1 and benchmarks:
+        report["conclusion"]=f"Analisi di un portafoglio e confronto con {len(benchmarks)} benchmark. I risultati storici non sono previsioni."
+    # Independent absolute recap for the reference portfolios.
+    report["benchmarks"]=recap(benchmarks,None,rf)["portfolios"] if benchmarks else {}
+    return report
+
+def comparisons(results, benchmarks, rf):
+    return [{"Portafoglio":n,"Benchmark":bn,**relative_metrics(r,b,rf)}
+            for n,r in results.items() for bn,b in benchmarks.items()]
+
+def all_series(results, benchmarks):
+    return [(n,r,"portfolio") for n,r in results.items()]+[(n,r,"benchmark") for n,r in benchmarks.items()]
+
+def build_payload_many(results,benchmarks,params,prices,metadata,coverage,warnings,include_monthly=False):
+    obj=json.loads(build_payload(results,None,None,params,prices,metadata,coverage,warnings,include_monthly))
+    obj["schema"]="etf_portfolio_lab/v3"
+    obj["version"]=params.get("app_version","4.0.0")
+    obj["benchmarks"]={}
+    for n,r in benchmarks.items():
+        packed=json.loads(build_payload({n:r},None,None,params,prices,metadata,coverage,warnings,include_monthly))["portfolios"][n]
+        packed["provenance"]=params.get("benchmark_definitions",{}).get(n,{})
+        obj["benchmarks"][n]=packed
+    obj["benchmark_comparison"]={bn:{n:relative_metrics(r,b,params["risk_free"]) for n,r in results.items()} for bn,b in benchmarks.items()}
+    obj["recap"]=recap_many(results,benchmarks,params["risk_free"])
+    return json.dumps(safe_json(obj),ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
+
+def export_frames(results,benchmarks,prices,metadata,params,coverage,warnings):
+    """Single source for CSV and Excel so both contain every active series."""
+    rows=all_series(results,benchmarks)
+    yield "Metriche",pd.DataFrame([{"role":role,"name":n,**r.metrics} for n,r,role in rows]),False
+    yield "Pesi",pd.DataFrame([{"series":i,"role":role,"name":n,"ticker":t,"weight":w} for i,(n,r,role) in enumerate(rows,1) for t,w in r.weights.items()]),False
+    yield "Prezzi EUR",prices,True
+    yield "Metodo",pd.DataFrame([{"parametro":k,"valore":str(v)} for k,v in params.items()]+
+          [{"parametro":"metodo "+k,"valore":v} for k,v in METHOD.items()]+[{"parametro":"avviso","valore":v} for v in warnings]),False
+    yield "Fonti",pd.DataFrame([{"ticker":t,**v,**coverage.get(t,{})} for t,v in metadata.items()]),False
+    for i,(n,r,role) in enumerate(rows,1):
+        yield f"Serie_{i}",r.path,True
+        yield f"Rolling_{i}",pd.DataFrame(r.rolling).T,True
+        yield f"Corr_{i}",pd.DataFrame(r.diagnostics["correlation"]),True
+        yield f"Annuali_{i}",pd.DataFrame(r.annual).T,True
+        yield f"Rischio_{i}",pd.DataFrame({"weight":r.weights,"variance_contribution":r.diagnostics["target_risk_contribution"],"asset_cagr":r.diagnostics["asset_cagr"]}),True
+    report=recap_many(results,benchmarks,params["risk_free"])
+    yield "Recap",pd.DataFrame([{"role":role,"name":n,"type":kind,"text":v} for key,role in [("portfolios","portfolio"),("benchmarks","benchmark")] for n,item in report[key].items() for kind,values in item.items() for v in values]+[{"name":"Confronto","type":"conclusion","text":report["conclusion"]}]),False
+    if benchmarks:
+        yield "Benchmark",pd.DataFrame(comparisons(results,benchmarks,params["risk_free"])),False
+        yield "Origine benchmark",pd.DataFrame([{"name":n,**p} for n,p in params.get("benchmark_definitions",{}).items()]),False
+
+def export_excel_many(results,benchmarks,prices,metadata,params,coverage,warnings):
+    buf=io.BytesIO()
+    with pd.ExcelWriter(buf,engine="xlsxwriter",engine_kwargs={"options":{"strings_to_formulas":False,"strings_to_urls":False}}) as writer:
+        for name,frame,index in export_frames(results,benchmarks,prices,metadata,params,coverage,warnings):
+            frame.to_excel(writer,sheet_name=name,index=index)
+            ws=writer.sheets[name]; ws.freeze_panes(1,1 if index else 0)
+            ws.set_column(0,0,29); ws.set_column(1,max(1,len(frame.columns)),20)
+            if name=="Recap": ws.set_column(3,3,100)
     return buf.getvalue()

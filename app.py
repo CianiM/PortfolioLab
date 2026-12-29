@@ -17,7 +17,12 @@ from portfolio_state import (new_workspace, new_item, default_settings, material
                              materialize_benchmarks, default_registry, migrate_workspace)
 from benchmark_library import (MODELS, INSTRUMENTS, CATEGORIES, MAX_BENCHMARKS, MAX_SAVED, model_slot, custom_slot, clone_custom, unique_name, provenance)
 
-APP_VERSION = "4.0.0"
+from cashflows import (MAX_EUR, BUDGET_MODES, STRATEGIES, ALLOCATION_MODES, parse_numeric, numeric_text,
+                       slot_mode, amount_total, sync_weights, ensure_funding, terms, target_budget,
+                       switch_mode, distribute_euros, copy_options, funding_maps, apportion, cents)
+from glossary import render_details
+
+APP_VERSION = "4.1.0"
 
 st.set_page_config(page_title="ETF Portfolio Lab",page_icon="📊",layout="wide")
 st.markdown("""
@@ -40,12 +45,13 @@ def fmt(v,kind="pct"):
     if not np.isfinite(v): return "n/d"
     if kind=="euro": return f"€ {v:,.2f}".replace(",","_").replace(".",",").replace("_",".")
     if kind=="pct": return f"{v:.2%}".replace(".",",")
+    if kind=="pp": return f"{v*100:.2f} pp".replace(".",",")
     if kind=="int": return str(int(v))
     return f"{v:.2f}".replace(".",",")
 
 METRICS = {
     "final_value":("Capitale finale","euro"),"contributed":("Versato","euro"),"profit":("Guadagno","euro"),
-    "xirr":("XIRR PAC","pct"),"cagr":("CAGR TWR","pct"),"total_twr":("Rendimento TWR","pct"),
+    "xirr":("XIRR","pct"),"cagr":("CAGR TWR","pct"),"total_twr":("Rendimento TWR","pct"),
     "volatility":("Volatilità ann.","pct"),"max_drawdown":("Max drawdown mensile","pct"),
     "sharpe":("Sharpe","num"),"sortino":("Sortino","num"),"calmar":("Calmar","num"),
     "downside_deviation":("Downside deviation","pct"),"positive_months":("Mesi positivi","pct"),
@@ -53,7 +59,8 @@ METRICS = {
     "longest_completed_recovery_months":("Recupero concluso più lungo (mesi)","int"),
     "open_recovery_months":("Drawdown aperto (mesi)","int"),"months":("Rendimenti mensili","int"),
 }
-REL={"cagr_difference":("Δ CAGR","pct"),"final_value_difference":("Δ capitale","euro"),
+REL={"cagr_difference":("Δ CAGR","pp"),"final_value_difference":("Δ capitale","euro"),
+     "contribution_difference":("Δ versato","euro"),"profit_difference":("Δ guadagno","euro"),"xirr_difference":("Δ XIRR","pp"),
      "beta":("Beta","num"),"alpha_annual_arithmetic":("Alpha ann. aritmetico","pct"),
      "tracking_error":("Tracking error","pct"),"information_ratio":("Information ratio","num"),
      "outperformance_months":("Mesi sopra benchmark","pct")}
@@ -111,7 +118,134 @@ if "benchmarks" not in ss.lab_workspace:
 workspace=ss.lab_workspace
 registry=ss.instrument_registry
 settings=ss.lab_settings
+settings.setdefault("budget_mode","Comune")
+if "numeric_drafts" not in ss: ss.numeric_drafts={}
+if "common_input_revision" not in ss: ss.common_input_revision=0
 rev=ss.lab_revision
+numeric_errors=[]
+
+def clear_inputs(slot):
+    # Explicit allocation reset (equalize, rescale, mode switch) discards drafts on that slot only.
+    for k in list(ss.numeric_drafts):
+        if k.startswith(f"alloc_{slot['id']}_"): ss.numeric_drafts.pop(k,None)
+
+def numeric_field(label,value,key,kind,target=None,field=None,blocking=True,help=None,logical=None,container=None):
+    """Text allows validation of alphabetic and out-of-range values before they reach the engine."""
+    ui=container or st
+    logical=logical or key
+    raw_key=f"num_{key}"
+    def update():
+        raw=ss[raw_key]
+        try:
+            v=parse_numeric(raw,kind)
+        except ValueError:
+            ss.numeric_drafts[logical]=raw
+        else:
+            ss.numeric_drafts.pop(logical,None)
+            if target is not None: target[field]=v
+    raw=ui.text_input(label,value=ss.numeric_drafts.get(logical,numeric_text(value)),key=raw_key,max_chars=40,
+                      help=help,on_change=update)
+    try:
+        return parse_numeric(raw,kind)
+    except ValueError as exc:
+        ui.warning(f"{label}: {exc}")
+        if blocking: numeric_errors.append(label)
+        return None
+
+def cash_editor(slot,preset=False,benchmark=False):
+    """Independent flows per active card; presets keep weights immutable."""
+    sid=slot["id"]
+    if settings["budget_mode"]=="Indipendente":
+        f=ensure_funding(slot,settings)
+        sk=f"strategy_{sid}_{rev}"
+        def choose(slot=slot,sk=sk):
+            slot["funding"]["strategy"]=ss[sk]
+        st.radio("Tipo investimento",STRATEGIES,index=STRATEGIES.index(f["strategy"]),key=sk,
+                 horizontal=True,on_change=choose,help="PAC: rate mensili con capitale iniziale facoltativo. PIC: un solo versamento iniziale.")
+        euro=slot_mode(slot)=="Euro" and not preset
+        if f["strategy"]=="PAC":
+            numeric_field("Capitale iniziale portafoglio (€)" if not benchmark else "Capitale iniziale benchmark (€)",f["initial"],f"initial_{sid}_{rev}","money",f,"initial",logical=f"initial_{sid}")
+            if not euro:
+                numeric_field("Rata mensile portafoglio (€)" if not benchmark else "Rata mensile benchmark (€)",f["payment"],f"payment_{sid}_{rev}","money",f,"payment",logical=f"payment_{sid}")
+            else: st.caption("La rata mensile è determinata dalla somma degli importi degli strumenti.")
+        elif not euro:
+            numeric_field("Versamento unico (€)",f["initial"],f"pic_{sid}_{rev}","money",f,"initial",logical=f"pic_{sid}")
+        else: st.caption("Il versamento unico è determinato dalla somma degli importi degli strumenti.")
+    f=terms(slot,settings,False)
+    st.caption(f"{f['strategy']} · Capitale iniziale: {fmt(f['initial'],'euro')} · Rata mensile: {fmt(f['payment'],'euro')}")
+    return f
+
+def mode_editor(slot):
+    sid=slot["id"]
+    picked=st.radio("Composizione per",ALLOCATION_MODES,index=ALLOCATION_MODES.index(slot_mode(slot)),
+                    key=f"allocation_{sid}_{rev}",horizontal=True)
+    if picked!=slot_mode(slot):
+        try:
+            switch_mode(slot,picked,settings)
+            clear_inputs(slot)
+            structural_change()
+        except ValueError as exc: st.warning(f"Impossibile cambiare modalità: {exc}. Correggi gli importi oppure seleziona la modalità precedente.")
+    if slot_mode(slot)=="Euro":
+        f=terms(slot,settings,False)
+        st.caption("Importi per il versamento unico (PIC)." if f["strategy"]=="PIC" else "Importi per ogni rata mensile (PAC). Il capitale iniziale segue gli stessi pesi.")
+    else: st.caption("Pesi obiettivo; importi in euro mostrati al centesimo. Passando da euro a percentuale, i pesi si arrotondano al centesimo di percentuale.")
+
+def allocation_values(slot):
+    f=terms(slot,settings,False)
+    base=target_budget(f)
+    if slot_mode(slot)=="Euro":
+        sync_weights(slot)
+        return [i["amount"] for i in slot["items"]]
+    ws=[i["weight"] for i in slot["items"]]
+    if abs(sum(ws)-100)<.001:
+        return [u/100 for u in apportion(cents(base),ws)]
+    return [base*w/100 for w in ws]
+
+def edit_allocation(slot,item,benchmark=False):
+    sid,iid=slot["id"],item["id"]
+    if slot_mode(slot)=="Euro":
+        numeric_field("Importo benchmark (€)" if benchmark else "Importo (€)",item.get("amount",0.),f"amount_{iid}_{rev}","money",item,"amount",logical=f"alloc_{sid}_{iid}_eur")
+    else:
+        numeric_field("Peso benchmark (%)" if benchmark else "Peso (%)",item["weight"],f"weight_{iid}_{rev}","weight",item,"weight",logical=f"alloc_{sid}_{iid}_pct")
+
+def allocation_summary(slot):
+    sync_weights(slot)
+    suffix="eur" if slot_mode(slot)=="Euro" else "pct"
+    if any(f"alloc_{slot['id']}_{i['id']}_{suffix}" in ss.numeric_drafts for i in slot["items"]):
+        st.caption("Correggi i campi indicati. La composizione conserva gli ultimi valori validi.")
+        return
+    if slot_mode(slot)=="Euro":
+        total=amount_total(slot)
+        st.write(f"**Totale importi: {fmt(total,'euro')}**")
+        if total<=0 or total>MAX_EUR: st.warning("Somma importi non valida: deve essere positiva e nei limiti.")
+        elif settings["budget_mode"]=="Comune":
+            base=target_budget(terms(slot,settings,False))
+            if abs(total-base)>.001:
+                st.warning(f"Somma importi diversa dal budget comune ({fmt(base,'euro')}).")
+                a,b=st.columns(2)
+                if a.button("Adegua al budget comune",key=f"rescale_{slot['id']}_{rev}",disabled=base<=0):
+                    distribute_euros(slot,base,[i["amount"] for i in slot["items"]])
+                    clear_inputs(slot); structural_change()
+                if b.button("Usa totale come budget comune",key=f"use_total_{slot['id']}_{rev}"):
+                    k="initial" if settings["payment"]==0 else "payment"
+                    settings[k]=total
+                    ss.numeric_drafts.pop(f"common_{k}",None)
+                    ss.common_input_revision+=1
+                    structural_change()
+            else: st.success("Importi validi")
+        else: st.success("Importi validi")
+    else:
+        total=sum(x["weight"] for x in slot["items"])
+        st.progress(min(max(total/100,0.),1.),text=f"Peso totale: {total:.2f}% / 100%")
+        if slot["items"] and abs(total-100)<.001: st.success("Pesi validi")
+        elif slot["items"]: st.warning(f"Da {'aggiungere' if total<100 else 'rimuovere'}: {abs(100-total):.2f}%")
+
+def equalize_allocation(slot):
+    if slot_mode(slot)=="Euro":
+        distribute_euros(slot,target_budget(terms(slot,settings,False)),[1]*len(slot["items"]))
+    else: equalize(slot)
+    clear_inputs(slot)
+
 
 def structural_change():
     ss.lab_revision+=1
@@ -145,17 +279,23 @@ with st.sidebar:
         return widget(label,options,index=options.index(settings[field]),key=key,on_change=save_setting,args=(field,key))
     start=date_setting("start","Data iniziale",date(1990,1,1))
     end=date_setting("end","Data finale",date(1990,1,2))
-    initial=setting(st.number_input,"initial","Capitale iniziale (€)",min_value=0.,max_value=1e12,step=500.)
-    payment=setting(st.number_input,"payment","Rata mensile (€)",min_value=0.,max_value=1e12,step=25.)
+    budget_mode=choice_setting(st.radio,"budget_mode","Budget dei confronti",BUDGET_MODES)
+    if budget_mode=="Indipendente": st.caption("Valori di riferimento per le nuove schede; ciascuna usa i propri flussi.")
+    initial=numeric_field("Capitale iniziale (€)",settings["initial"],f"setting_initial_{sr}_{ss.common_input_revision}","money",settings,"initial",logical="common_initial")
+    payment=numeric_field("Rata mensile (€)",settings["payment"],f"setting_payment_{sr}_{ss.common_input_revision}","money",settings,"payment",logical="common_payment")
+    # Keep the last valid value for previews; invalid text is separately blocking.
+    initial=settings["initial"] if initial is None else initial
+    payment=settings["payment"] if payment is None else payment
     rebalance=choice_setting(st.selectbox,"rebalance","Ribilanciamento",REBALANCES)
-    risk_free=setting(st.number_input,"risk_free_pct","Tasso privo di rischio annuo (%)",min_value=-99.,max_value=100.,
-                      step=.25,help="Usato per Sharpe, Sortino e alpha.")/100
+    rf_input=numeric_field("Tasso privo di rischio annuo (%)",settings["risk_free_pct"],f"setting_rf_{sr}","risk_free",settings,"risk_free_pct",
+                           logical="risk_free",help="Usato per Sharpe, Sortino e alpha.")
+    risk_free=(settings["risk_free_pct"] if rf_input is None else rf_input)/100
     source=choice_setting(st.radio,"source","Fonte prezzi",SOURCES)
     upload=None
     if source=="CSV in EUR":
         upload=st.file_uploader("Prezzi adjusted (CSV)",type=["csv"],key=f"prices_{sr}",
                                help="Colonna Date (YYYY-MM-DD) e una colonna per ticker. Valori adjusted già in EUR.")
-    st.caption("Si usano mesi conclusi e date di quotazione comuni. Prima rata inclusa nel mese d'ingresso.")
+    st.caption("Si usano mesi conclusi e date di quotazione comuni. Prima rata inclusa nel mese d'ingresso. In budget comune, rata zero = PIC.")
 
 st.subheader("Composizione")
 st.selectbox("Numero di portafogli da confrontare",[1,2,3,4,5],index=workspace["count"]-1,key=f"count_{rev}",on_change=set_count)
@@ -169,10 +309,11 @@ with st.expander("Configurazioni e portafogli di esempio"):
             w,r,s=load_config(config_upload.getvalue())
             ss.lab_workspace=w; ss.instrument_registry=r; ss.lab_settings=s
             ss.settings_revision+=1
+            ss.numeric_drafts={}
             ss.pop("run",None); ss.pop("json_export",None)
             structural_change()
         except (ValueError,TypeError) as exc: st.error(f"Importazione non riuscita: {exc}")
-    st.caption("Il JSON configurazione include le cinque schede, anche quelle nascoste, benchmark attivi e salvati, e parametri PAC; non include prezzi né risultati. Per fonte CSV, ricarica il CSV dei prezzi dopo l'importazione.")
+    st.caption("Il JSON configurazione include le cinque schede, anche quelle nascoste, benchmark attivi e salvati, e parametri PAC; non include prezzi né risultati. Per fonte CSV, ricarica il CSV dei prezzi dopo l'importazione. Gli input numerici non validi non vengono salvati (resta l’ultimo valore valido).")
     replace=st.checkbox("Confermo di sostituire le composizioni con gli esempi",key=f"example_confirm_{rev}")
     if st.button("Carica esempi A/B/C",disabled=not replace,key=f"examples_{rev}"):
         example=new_workspace(); example["count"]=3
@@ -184,6 +325,7 @@ with st.expander("Configurazioni e portafogli di esempio"):
         example["saved_benchmarks"]=workspace["saved_benchmarks"]
         registry.update(default_registry())
         ss.lab_workspace=example
+        ss.numeric_drafts={k:v for k,v in ss.numeric_drafts.items() if k.startswith("common_") or k=="risk_free"}
         structural_change()
 
 def open_search(target):
@@ -281,23 +423,29 @@ def render_search(target,slot,is_benchmark=False):
         verify=bool(chosen.get("isin") and not chosen.get("confirmed"))
         confirmed=st.checkbox("Confermo la corrispondenza tra ISIN e quotazione.",key=f"confirm_{hit['id']}_{chosen['ticker']}") if verify else False
         if not chosen.get("isin"): st.caption("ISIN non disponibile: verrà usato il ticker selezionato.")
-        weight=0.
-        if slot is not None:
+        euros=slot_mode(slot)=="Euro"
+        if euros:
+            remaining=max(0.,target_budget(terms(slot,settings,False))-amount_total(slot))
+            v=numeric_field("Importo da assegnare (€)",min(remaining,MAX_EUR),f"add_amount_{hit['id']}","money",blocking=False)
+        else:
             remaining=max(0.,100.-sum(x["weight"] for x in slot["items"]))
-            weight=st.number_input("Peso da assegnare (%)",0.,100.,float(round(remaining,2)),step=.01,format="%.2f",key=f"add_weight_{hit['id']}")
+            v=numeric_field("Peso da assegnare (%)",remaining,f"add_weight_{hit['id']}","weight",blocking=False)
         if st.button("Aggiungi al benchmark" if is_benchmark else "Aggiungi al portafoglio",
-                     type="primary",disabled=failed or (verify and not confirmed),key=f"add_{hit['id']}"):
+                     type="primary",disabled=v is None or failed or (verify and not confirmed),key=f"add_{hit['id']}"):
             try:
                 record=register_item(chosen,confirmed)
                 validate_instrument(record,is_benchmark)
-                add_item(slot,record,weight,registry,is_benchmark)
+                add_item(slot,record,0. if euros else v,registry,is_benchmark)
+                if euros:
+                    slot["items"][-1]["amount"]=v
+                    sync_weights(slot)
                 registry[record["ticker"]]=record
                 structural_change()
             except ValueError as exc: st.error(str(exc))
         st.caption("La ricerca combina catalogo iniziale, OpenFIGI e Yahoo Finance. justETF si apre tramite i link: non è un feed completo o un'integrazione diretta.")
 
 def edit_name(slot,key): slot["name"]=ss[key]
-def edit_weight(item,key): item["weight"]=float(ss[key])
+
 
 for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
     sid=slot["id"]
@@ -305,8 +453,11 @@ for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
         st.markdown(f"#### Portafoglio {idx+1}")
         nk=f"name_{sid}_{rev}"
         st.text_input("Nome portafoglio",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
+        mode_editor(slot)
+        cash_editor(slot)
+        values=allocation_values(slot)
         if not slot["items"]: st.caption("Nessuno strumento. Aggiungi un ETF, ETC, ETN o un'azione.")
-        for item in slot["items"]:
+        for ix,item in enumerate(slot["items"]):
             t=item["ticker"]; record=registry[t]; iid=item["id"]
             c1,c2,c3=st.columns([5,2,1])
             with c1:
@@ -314,20 +465,18 @@ for idx,slot in enumerate(workspace["slots"][:workspace["count"]]):
                 st.caption(f"{t} · {record.get('isin') or 'ISIN n/d'} · {record.get('exchange') or 'borsa n/d'}")
                 if record.get("isin") and not record.get("confirmed"): st.caption("Identità importata/dichiarata, non riconvalidata.")
             with c2:
-                wk=f"weight_{iid}_{rev}"
-                st.number_input("Peso (%)",0.,100.,float(item["weight"]),step=.01,format="%.2f",key=wk,on_change=edit_weight,args=(item,wk))
+                edit_allocation(slot,item)
+                st.caption(f"Peso: {item['weight']:.4f}%" if slot_mode(slot)=="Euro" else f"Importo: {fmt(values[ix],'euro')}")
             with c3:
                 if st.button("✕",help=f"Rimuovi {t}",key=f"remove_{iid}_{rev}"):
-                    slot["items"].remove(item); structural_change()
+                    slot["items"].remove(item); sync_weights(slot); structural_change()
             st.divider()
-        total=sum(x["weight"] for x in slot["items"])
-        st.progress(min(max(total/100,0.),1.),text=f"Peso totale: {total:.2f}% / 100%")
-        if slot["items"] and abs(total-100)<.001: st.success("Pesi validi")
-        elif slot["items"]: st.warning(f"Da {'aggiungere' if total<100 else 'rimuovere'}: {abs(100-total):.2f}%")
+        allocation_summary(slot)
         actions=st.columns([2,1,1])
         actions[0].button("Aggiungi strumento",key=f"open_{sid}_{rev}",on_click=open_search,args=(sid,),use_container_width=True)
         if actions[1].button("Equipondera",disabled=not slot["items"],key=f"equal_{sid}_{rev}",use_container_width=True):
-            equalize(slot); structural_change()
+            try: equalize_allocation(slot); structural_change()
+            except ValueError as exc: st.warning(str(exc))
         if actions[2].button("Duplica",disabled=not slot["items"],key=f"duplicate_{sid}_{rev}",use_container_width=True):
             try: duplicate(workspace,sid); structural_change()
             except ValueError as exc: st.warning(str(exc))
@@ -337,7 +486,7 @@ with st.container(border=True):
     st.subheader("Benchmark")
     active=workspace["benchmarks"]; saved=workspace["saved_benchmarks"]
     if ss.get("benchmark_saved_message"): st.success(ss.pop("benchmark_saved_message"))
-    st.caption(f"{len(active)} / {MAX_BENCHMARKS} benchmark attivi. Facoltativi: stessi flussi, periodo e regola di ribilanciamento dei portafogli.")
+    st.caption(f"{len(active)} / {MAX_BENCHMARKS} benchmark attivi. Facoltativi: stesso periodo e regola di ribilanciamento; flussi comuni o individuali.")
     category=st.radio("Origine benchmark",CATEGORIES,horizontal=True,key="benchmark_category")
     if category!="Personalizzati":
         models=[m for m in MODELS.values() if m["category"]==category]
@@ -364,7 +513,7 @@ with st.container(border=True):
                 active.append(custom_slot(unique_name(sel["name"],active),sel["items"],sel.get("derived_from"))); structural_change()
             if b.button("Elimina da salvati",key=f"delete_saved_{rev}"):
                 saved.remove(sel); structural_change()
-        st.caption("I modelli salvati restano nella sessione. Scarica il JSON configurazione per riutilizzarli dopo aver chiuso l'app.")
+        st.caption("I modelli salvati contengono i pesi (arrotondati al centesimo di percentuale), non i versamenti; restano nella sessione. Scarica il JSON configurazione per riutilizzarli dopo aver chiuso l'app.")
     for slot in active:
         sid=slot["id"]; preset=slot.get("model_id")
         with st.container(border=True):
@@ -378,39 +527,47 @@ with st.container(border=True):
                 nk=f"benchmark_name_{sid}_{rev}"
                 st.text_input("Nome benchmark",slot["name"],key=nk,max_chars=80,on_change=edit_name,args=(slot,nk))
                 if slot.get("derived_from"): st.caption("Derivato da "+MODELS[slot["derived_from"]]["name"]+" · composizione modificabile")
-            for item in slot["items"]:
+            if not preset: mode_editor(slot)
+            cash_editor(slot,preset,True)
+            values=allocation_values(slot)
+            for ix,item in enumerate(slot["items"]):
                 r=registry[item["ticker"]]; iid=item["id"]
                 if preset:
-                    st.write(f"**{item['weight']:g}%** · {r['name']} · {r['isin']} · {item['ticker']}")
+                    st.write(f"**{item['weight']:g}%** · {fmt(values[ix],'euro')} · {r['name']} · {r['isin']} · {item['ticker']}")
                 else:
                     a,b,c=st.columns([5,2,1])
                     a.write(r["name"]); a.caption(f"{r.get('isin') or 'ISIN n/d'} · {item['ticker']}")
-                    wk=f"bench_weight_{iid}_{rev}"
-                    b.number_input("Peso benchmark (%)",0.,100.,float(item["weight"]),step=.01,format="%.2f",key=wk,on_change=edit_weight,args=(item,wk))
+                    with b:
+                        edit_allocation(slot,item,True)
+                        st.caption(f"Peso: {item['weight']:.4f}%" if slot_mode(slot)=="Euro" else f"Importo: {fmt(values[ix],'euro')}")
                     if c.button("✕",help=f"Rimuovi {item['ticker']}",key=f"bench_rem_{iid}_{rev}"):
-                        slot["items"].remove(item); structural_change()
-            total=sum(x["weight"] for x in slot["items"])
+                        slot["items"].remove(item); sync_weights(slot); structural_change()
             if not preset:
-                st.progress(min(max(total/100,0.),1.),text=f"Peso totale: {total:.2f}% / 100%")
+                allocation_summary(slot)
                 a,b,c=st.columns([2,1,1])
                 a.button("Aggiungi strumento al benchmark",key=f"bench_open_{sid}_{rev}",on_click=open_search,args=(sid,))
                 if b.button("Equipondera benchmark",disabled=not slot["items"],key=f"bench_eq_{sid}_{rev}"):
-                    equalize(slot); structural_change()
+                    try: equalize_allocation(slot); structural_change()
+                    except ValueError as exc: st.warning(str(exc))
                 if c.button("Salva / aggiorna",key=f"bench_save_{sid}_{rev}",disabled=not slot["items"]):
                     try:
                         from portfolio_state import _materialize_slots
                         _materialize_slots([slot],registry,True)
+                        if any(k.startswith(f"alloc_{sid}_") for k in ss.numeric_drafts): raise ValueError("Correggi prima gli importi/pesi non validi.")
                         old=next((x for x in saved if x["name"].strip().casefold()==slot["name"].strip().casefold()),None)
                         if old is None and len(saved)>=MAX_SAVED: raise ValueError("Massimo 50 benchmark salvati.")
                         if old: saved.remove(old)
-                        saved.append(custom_slot(slot["name"].strip(),slot["items"],slot.get("derived_from")))
+                        template=custom_slot(slot["name"].strip(),slot["items"],slot.get("derived_from"))
+                        for i,u in zip(template["items"],apportion(10000,[x["weight"] for x in slot["items"]])): i["weight"]=u/100
+                        saved.append(template)
                         ss.benchmark_saved_message="Salvato nella sessione. Scarica il JSON configurazione per conservarlo."
                         structural_change()
                     except ValueError as exc: st.error(str(exc))
                 render_search(sid,slot,True)
             a,b=st.columns(2)
             if a.button("Duplica come personalizzato",key=f"bench_dup_{sid}_{rev}",disabled=len(active)>=MAX_BENCHMARKS):
-                active.append(clone_custom(slot,active)); structural_change()
+                cloned=clone_custom(slot,active); copy_options(slot,cloned)
+                active.append(cloned); structural_change()
             if b.button("Rimuovi benchmark",key=f"bench_del_{sid}_{rev}"):
                 active.remove(slot); structural_change()
             if source=="Yahoo Finance":
@@ -425,21 +582,30 @@ try:
     benchmark_weights=materialize_benchmarks(workspace,registry)
     if {n.casefold() for n in portfolios}&{f"benchmark · {n}".casefold() for n in benchmark_weights}:
         raise ValueError("Nome portafoglio in conflitto con un'etichetta benchmark; rinominalo.")
+    funding=funding_maps(workspace,settings)
     valid=True
-    st.success(f"{len(portfolios)} portafogli validi · {len(benchmark_weights)} benchmark validi")
 except ValueError as exc:
-    portfolios={}; benchmark_weights={}; valid=False
+    portfolios={}; benchmark_weights={}; funding={"portfolios":{},"benchmarks":{}}; valid=False
     st.warning(str(exc))
 selected_tickers=sorted({t for w in [*portfolios.values(),*benchmark_weights.values()] for t in w})
 identities={t:registry[t] for t in selected_tickers}
-if end<=start or initial+payment<=0:
-    st.warning("Verifica date e flussi: data finale successiva a quella iniziale e almeno un flusso positivo.")
+if end<=start:
+    st.warning("Data finale deve essere successiva alla data iniziale.")
     valid=False
 if any(item_kind(registry[t])=="INDEX" for w in benchmark_weights.values() for t in w):
     st.caption("Un indice non è direttamente investibile; il suo rendimento può non includere dividendi.")
+if numeric_errors:
+    st.warning("Correggi i campi numerici indicati prima di eseguire il backtest. Nessun valore non valido è stato applicato.")
+    valid=False
+if valid:
+    st.success(f"{len(portfolios)} portafogli validi · {len(benchmark_weights)} benchmark validi")
+    schedules={(f["initial"],f["payment"]) for group in funding.values() for f in group.values()}
+    if len(schedules)>1: st.info("Flussi diversi: confronta i rendimenti percentuali e consulta separatamente i versamenti. Il capitale finale non è una misura omogenea di performance.")
 definitions={s["name"].strip():{**provenance(s),"weights_percent":{x["ticker"]:x["weight"] for x in s["items"]}} for s in workspace["benchmarks"]}
-params={"requested_start":str(start),"requested_end":str(end),"initial":initial,"monthly_payment":payment,
-        "rebalance":rebalance,"risk_free":risk_free,"currency":"EUR","price_source":source,"benchmark_definitions":definitions,"app_version":APP_VERSION}
+params={"requested_start":str(start),"requested_end":str(end),"initial":initial if settings["budget_mode"]=="Comune" else None,"monthly_payment":payment if settings["budget_mode"]=="Comune" else None,
+        "reference_defaults":{"initial":initial,"payment":payment},
+        "rebalance":rebalance,"risk_free":risk_free,"currency":"EUR","price_source":source,"benchmark_definitions":definitions,"app_version":APP_VERSION,
+        "budget_mode":settings["budget_mode"],"funding":funding}
 import hashlib
 config_sig=repr((portfolios,benchmark_weights,params,identities,hashlib.sha256(upload.getvalue()).hexdigest() if upload else None))
 # Never render an earlier calculation after the input configuration changes.
@@ -479,8 +645,9 @@ if st.button("Esegui backtest",type="primary",use_container_width=True,
             if source=="CSV in EUR": warnings.append("CSV: valuta e rettifiche sono dichiarate dall'utente, non verificate.")
             if any(x.get("currency_conversion") not in (None,"none (EUR)") for x in meta.values()):
                 warnings.append("Cambio EUR storico applicato alle date comuni; valuta di quotazione diversa dal rischio valutario dei sottostanti.")
-            results={n:simulate(prices,w,initial,payment,rebalance,risk_free) for n,w in portfolios.items()}
-            benches={n:simulate(prices,w,initial,payment,rebalance,risk_free) for n,w in benchmark_weights.items()}
+            results={n:simulate(prices,w,funding["portfolios"][n]["initial"],funding["portfolios"][n]["payment"],rebalance,risk_free) for n,w in portfolios.items()}
+            benches={n:simulate(prices,w,funding["benchmarks"][n]["initial"],funding["benchmarks"][n]["payment"],rebalance,risk_free) for n,w in benchmark_weights.items()}
+            if len(schedules)>1: warnings.append("Flussi diversi (importi e/o distribuzione temporale): il capitale finale e il guadagno non sono confronti omogenei di rendimento. Il TWR neutralizza i flussi contabili ma i nuovi acquisti modificano i pesi se questi divergono.")
             if any(identities[t].get("structure")=="USA" for t in selected_tickers): warnings.append("ETF USA non UCITS: proxy di simulazione; non garanzia di acquistabilità UE. Tutti i risultati sono convertiti in EUR.")
             st.session_state.run={"results":results,"benchmarks":benches,"prices":prices,
                                   "metadata":meta,"coverage":coverage,"warnings":warnings,"params":params,"sig":config_sig,"run_id":uuid4().hex}
@@ -520,8 +687,14 @@ with st.container(key=result_key("results")):
         best=max(results,key=lambda n:results[n].metrics["final_value"])
         low=min(results,key=lambda n:results[n].metrics["volatility"])
         ca,cb,cc=st.columns(3)
-        ca.metric("Capitale versato per portafoglio",fmt(next(iter(results.values())).metrics["contributed"],"euro"))
-        cb.metric("Valore finale maggiore",fmt(results[best].metrics["final_value"],"euro")); cb.caption(best)
+        if len({r.metrics["contributed"] for r in results.values()})==1:
+            ca.metric("Capitale versato per portafoglio",fmt(next(iter(results.values())).metrics["contributed"],"euro"))
+        else: ca.metric("Versamenti", "Differenti")
+        if len({tuple(r.path.deposit) for r in results.values()})==1:
+            cb.metric("Valore finale maggiore",fmt(results[best].metrics["final_value"],"euro")); cb.caption(best)
+        else:
+            best_cagr=max(results,key=lambda n:results[n].metrics["cagr"])
+            cb.metric("CAGR TWR maggiore",fmt(results[best_cagr].metrics["cagr"])); cb.caption(best_cagr)
         cc.metric("Volatilità minore",fmt(results[low].metrics["volatility"])); cc.caption(low)
     else:
         m=next(iter(results.values())).metrics
@@ -545,26 +718,45 @@ with st.container(key=result_key("results")):
                     for t in item["contro"]: st.write("•",t)
                     if not item["contro"]: st.caption("Nessuna criticità specifica rilevata dalle regole.")
                 for t in item["note"]: st.caption(t)
+        st.markdown("#### Flussi simulati")
+        flowrows=[]
+        for role,series in (("portfolios",results),("benchmarks",benches)):
+            for n,r in series.items():
+                f=params["funding"][role][n]
+                flowrows.append({"Serie":n if role=="portfolios" else f"Benchmark · {n}","Tipo":f["strategy"],
+                                 "Capitale iniziale":fmt(f["initial"],"euro"),"Rata mensile":fmt(f["payment"],"euro"),
+                                 "Totale versato":fmt(r.metrics["contributed"],"euro"),"Guadagno":fmt(r.metrics["profit"],"euro")})
+        render_table(pd.DataFrame(flowrows),"funding",hide_index=True)
         st.markdown("#### Metriche")
         all_metrics={n:r.metrics for n,r in results.items()}
         all_metrics.update({f"Benchmark · {n}":r.metrics for n,r in benches.items()})
         render_table(metric_table(all_metrics,METRICS),"metrics")
-        st.caption("CAGR e drawdown su indice TWR indipendente dai versamenti; XIRR considera i flussi effettivi.")
+        st.caption("CAGR e drawdown su indice TWR al netto dei flussi contabili; XIRR considera importi e date dei flussi effettivi.")
+        render_details("Sintesi")
         if benches:
             st.markdown("#### Confronto con benchmark")
             rows=comparisons(results,benches,rf)
-            df=pd.DataFrame([{"Portafoglio":row["Portafoglio"],"Benchmark":row["Benchmark"],**{label:fmt(row[k],kind) for k,(label,kind) in REL.items()}} for row in rows])
+            df=pd.DataFrame([{"Portafoglio":row["Portafoglio"],"Benchmark":row["Benchmark"],"Flussi identici":"Sì" if row["same_cashflows"] else "No",**{label:fmt(row[k],kind) for k,(label,kind) in REL.items()}} for row in rows])
             render_table(df,"benchmark_metrics",hide_index=True)
+            render_details("Confronto con benchmark")
             with st.expander("Recap dei benchmark"):
                 for n,item in report["benchmarks"].items():
                     st.markdown("**"+n+"**")
                     for kind in ("pro","contro","note"):
                         for t in item[kind]: st.write(f"{kind.capitalize()}: {t}")
     with tabs[1]:
-        st.markdown("#### Evoluzione del capitale PAC")
+        st.markdown("#### Evoluzione del capitale PAC / PIC")
         f=chart(results,"value","EUR",benchmarks=benches)
-        f.add_scatter(x=next(iter(results.values())).path.index,y=next(iter(results.values())).path.contributed,
-                      mode="lines",name="Capitale versato",line=dict(color="#999999",dash="dot"))
+        # Group identical contribution paths. Every unequal schedule has its own dotted line.
+        groups={}
+        for i,(n,r) in enumerate(list(results.items())+[(f"Benchmark · {bn}",br) for bn,br in benches.items()]):
+            key=tuple(r.path.contributed)
+            if key not in groups: groups[key]=[n,r,i]
+        for n,r,i in groups.values():
+            color=COLORS[i] if i<len(results) else BENCH_COLORS[i-len(results)]
+            f.add_scatter(x=r.path.index,y=r.path.contributed,mode="lines",
+                          name="Capitale versato" if len(groups)==1 else f"Versato · {n}",
+                          line=dict(color="#999999" if len(groups)==1 else color,dash="dot"))
         render_plot(f,"capital_pac")
         st.markdown("#### Indice TWR (base 100)")
         render_plot(chart(results,"index","Indice",benchmarks=benches),"twr_index")
@@ -587,6 +779,7 @@ with st.container(key=result_key("results")):
         fig.update_layout(xaxis_title="Volatilità annua (%)",yaxis_title="CAGR TWR (%)",height=380)
         render_plot(fig,"risk_return")
         st.caption("Diamanti: portafogli non dominati tra quelli inseriti. Non è una frontiera ottimizzata né una raccomandazione.")
+        render_details("Rendimenti e rischio")
     with tabs[2]:
         diag={**results,**{f"Benchmark · {n}":r for n,r in benches.items()}}
         selected=st.selectbox("Portafoglio da analizzare",list(diag),key=result_key("diag_selection"))
@@ -612,6 +805,7 @@ with st.container(key=result_key("results")):
             render_table(df.map(lambda v:fmt(v)),"risk_contribution")
         else: st.caption("Non definito per varianza nulla.")
         st.caption("Contributi alla varianza ai pesi obiettivo, basati sulla covarianza storica (possono essere negativi). Non sono esposizioni ai titoli sottostanti.")
+        render_details("Diversificazione")
     with tabs[3]:
         all_res=list(results.items())+[(f"Benchmark · {n}",r) for n,r in benches.items()]
         years=st.selectbox("Finestra rolling (anni)",[h//12 for h in HORIZONS],index=1,key=result_key("rolling_window"))
@@ -638,6 +832,7 @@ with st.container(key=result_key("results")):
             yearly[key]={y:fmt(v["return"])+("" if v["complete"] else f" ({v['months']}m)") for y,v in r.annual.items()}
         render_table(pd.DataFrame(yearly),"calendar_years")
         st.caption("Gli anni parziali sono indicati con il numero di rendimenti mensili disponibili.")
+        render_details("Robustezza")
     with tabs[4]:
         st.markdown("#### Esportazione")
         st.caption("I pulsanti creano file autonomi. Nessun dato viene inviato a ChatGPT o a servizi di AI.")
@@ -659,6 +854,7 @@ with st.container(key=result_key("results")):
         render_table(pd.DataFrame([{"Ticker":t,**v,**coverage[t]} for t,v in meta.items()]),"quality",hide_index=True)
         with st.expander("Prezzi adjusted mensili in EUR"):
             render_table(prices,"prices")
+        render_details("Dati ed export")
         with st.expander("Metodologia completa"):
             for k,v in METHOD.items(): st.markdown(f"**{k.capitalize()}** — {v}")
             st.caption("Soglie recap: 0,25 pp CAGR, 1 pp volatilità, 2 pp drawdown, 0,10 Sharpe. Sono soglie descrittive, non test statistici.")

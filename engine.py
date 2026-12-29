@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-VERSION = "2.0.0"
+VERSION = "4.1.0"
 DEFAULT_ROWS = [
     ("A · Tradizionale", "SWDA.MI", 80.), ("A · Tradizionale", "EIMI.MI", 20.),
     ("B · Momentum", "SWDA.MI", 70.), ("B · Momentum", "EIMI.MI", 20.), ("B · Momentum", "IWMO.MI", 10.),
@@ -20,14 +20,14 @@ THRESHOLDS = {"cagr": .0025, "volatility": .01, "max_drawdown": .02, "sharpe": .
 METHOD = {
     "prices": "Adjusted Close (distribuzioni e split secondo il provider), convertiti in EUR; nessuna stima di prezzi mancanti.",
     "calendar": "Ultimo giorno con quotazioni comuni di ogni mese completo. Primo mese disponibile = data di ingresso.",
-    "cashflows": "Capitale iniziale e prima rata al primo mese; rata al termine di ogni mese successivo. Acquisti frazionari al prezzo adjusted; nuove rate allocate ai pesi obiettivo.",
+    "cashflows": "PAC: capitale iniziale e prima rata al primo mese; rata al termine di ogni mese successivo. PIC: unico capitale iniziale, nessuna rata. Flussi uguali o individuali per serie. Acquisti frazionari al prezzo adjusted; nuove rate allocate ai pesi obiettivo.",
     "rebalance": "Ribilanciamento alla chiusura del mese previsto, dopo i versamenti; in assenza di ribilanciamento i pesi possono divergere.",
-    "return": "TWR esatto con flussi a fine periodo: valore prima della rata / valore post-rata precedente - 1. Indice base 100 composto; CAGR su n/12 anni.",
+    "return": "TWR esatto con flussi a fine periodo: valore prima della rata / valore post-rata precedente - 1. Indice base 100 composto; CAGR su n/12 anni. TWR neutralizza i flussi contabili ma i nuovi acquisti possono cambiare i pesi effettivi.",
     "risk": "Rendimenti mensili TWR; volatilità campionaria × sqrt(12); Sharpe e Sortino con RF mensile equivalente; drawdown su indice TWR mensile, non sul capitale; intramese non osservato.",
     "xirr": "IRR annuale dei flussi datati (365 giorni); ultimo valore come liquidazione teorica.",
     "allocation": "HHI/numero effettivo misurano i pesi degli strumenti, non delle partecipazioni sottostanti. Correlazioni e contributo al rischio sui rendimenti mensili storici ai pesi obiettivo; non misurano sovrapposizione di titoli.",
     "rolling": "Finestre scorrevoli di 12/36/60/120 rendimenti mensili, CAGR della singola finestra; finestre sovrapposte non indipendenti.",
-    "benchmark": "Uno o più benchmark, anche multi-strumento, con gli stessi flussi, ribilanciamento e calendario; alpha regressivo annualizzato aritmeticamente, beta, tracking error e information ratio sui rendimenti TWR mensili.",
+    "benchmark": "Uno o più benchmark, anche multi-strumento, con lo stesso ribilanciamento e calendario, flussi uguali o individuali; alpha regressivo annualizzato aritmeticamente, beta, tracking error e information ratio sui rendimenti TWR mensili.",
     "costs": "Costi interni dei fondi normalmente riflessi nei prezzi; commissioni, spread, imposte e costi FX esclusi. Nessuna previsione.",
     "recap": "Regole deterministiche con soglie illustrative di rilevanza pratica (non test di significatività statistica).",
 }
@@ -183,9 +183,9 @@ def diagnostics(prices, weights):
             "asset_cagr": ((prices.iloc[-1]/prices.iloc[0])**(12/(len(prices)-1))-1).to_dict()}
 
 def simulate(prices, weights, initial, payment, rebalance="Annuale", rf=0.):
-    if not all(math.isfinite(x) and x>=0 for x in (initial,payment)) or initial+payment<=0:
+    if not all(isinstance(x,(int,float,np.integer,np.floating)) and not isinstance(x,(bool,np.bool_)) and 0<=x<=1e12 and math.isfinite(x) for x in (initial,payment)) or initial+payment<=0:
         raise ValueError("Capitale e rata non negativi; almeno uno deve essere positivo.")
-    if not math.isfinite(rf) or rf<=-1:
+    if not isinstance(rf,(int,float,np.integer,np.floating)) or isinstance(rf,(bool,np.bool_)) or not -.99<=rf<=1 or not math.isfinite(rf):
         raise ValueError("Tasso privo di rischio non valido.")
     if rebalance not in ("Nessuno","Annuale","Trimestrale","Mensile"):
         raise ValueError("Ribilanciamento non riconosciuto.")
@@ -251,6 +251,10 @@ def relative_metrics(r: Result, benchmark: Result, rf=0.):
     rm = np.expm1(np.log1p(rf)/12)
     return {"cagr_difference": r.metrics["cagr"]-benchmark.metrics["cagr"],
             "final_value_difference": r.metrics["final_value"]-benchmark.metrics["final_value"],
+            "contribution_difference": r.metrics["contributed"]-benchmark.metrics["contributed"],
+            "profit_difference": r.metrics["profit"]-benchmark.metrics["profit"],
+            "xirr_difference": r.metrics["xirr"]-benchmark.metrics["xirr"],
+            "same_cashflows": bool(r.path.deposit.equals(benchmark.path.deposit)),
             "beta": float(beta), "alpha_annual_arithmetic": float(((a.mean()-rm)-beta*(b.mean()-rm))*12),
             "tracking_error": float(te), "information_ratio": float(excess.mean()*12/te) if te>1e-12 else np.nan,
             "outperformance_months": float((excess>0).mean())}
@@ -327,7 +331,7 @@ def safe_json(obj):
     if isinstance(obj,dict): return {str(k):safe_json(v) for k,v in obj.items()}
     if isinstance(obj,(list,tuple)): return [safe_json(v) for v in obj]
     if isinstance(obj,(np.integer,)): return int(obj)
-    if isinstance(obj,(float,np.floating)): return round(float(obj),8) if np.isfinite(obj) else None
+    if isinstance(obj,(float,np.floating)): return float(obj) if np.isfinite(obj) else None
     if isinstance(obj,(np.bool_,)): return bool(obj)
     if isinstance(obj,pd.Timestamp): return obj.date().isoformat()
     return obj
@@ -391,6 +395,8 @@ def export_excel(results, benchmark_name, benchmark, prices, metadata, params, c
 
 def recap_many(results, benchmarks, rf=0.):
     report=recap(results,None,rf)
+    all_r=[*results.values(),*benchmarks.values()]
+    mixed=any(not r.path.deposit.equals(all_r[0].path.deposit) for r in all_r[1:])
     for name,r in results.items():
         item=report["portfolios"][name]
         for bn,b in benchmarks.items():
@@ -404,6 +410,8 @@ def recap_many(results, benchmarks, rf=0.):
                     item["note"].append(f"CAGR vicino a {bn} (scarto sotto la soglia pratica).")
     if len(results)==1 and benchmarks:
         report["conclusion"]=f"Analisi di un portafoglio e confronto con {len(benchmarks)} benchmark. I risultati storici non sono previsioni."
+    if mixed:
+        report["conclusion"]="Versamenti differenti per importo e/o calendario. Il valore finale e il guadagno in euro non misurano da soli la performance. Confronta TWR, XIRR e rischio tenendo conto dei flussi. Frontiera CAGR/volatilità osservata: "+(", ".join(report["pareto"]) or "non disponibile")+". I risultati storici non sono previsioni."
     # Independent absolute recap for the reference portfolios.
     report["benchmarks"]=recap(benchmarks,None,rf)["portfolios"] if benchmarks else {}
     return report
@@ -417,11 +425,16 @@ def all_series(results, benchmarks):
 
 def build_payload_many(results,benchmarks,params,prices,metadata,coverage,warnings,include_monthly=False):
     obj=json.loads(build_payload(results,None,None,params,prices,metadata,coverage,warnings,include_monthly))
-    obj["schema"]="etf_portfolio_lab/v3"
-    obj["version"]=params.get("app_version","4.0.0")
+    obj["schema"]="etf_portfolio_lab/v4"
+    obj["version"]=params.get("app_version","4.1.0")
     obj["benchmarks"]={}
+    for n,r in results.items():
+        obj["portfolios"][n]["funding"]=params.get("funding",{}).get("portfolios",{}).get(n,{})
+        if include_monthly: obj["portfolios"][n]["monthly_deposits"]=r.path.deposit.tolist()
     for n,r in benchmarks.items():
         packed=json.loads(build_payload({n:r},None,None,params,prices,metadata,coverage,warnings,include_monthly))["portfolios"][n]
+        packed["funding"]=params.get("funding",{}).get("benchmarks",{}).get(n,{})
+        if include_monthly: packed["monthly_deposits"]=r.path.deposit.tolist()
         packed["provenance"]=params.get("benchmark_definitions",{}).get(n,{})
         obj["benchmarks"][n]=packed
     obj["benchmark_comparison"]={bn:{n:relative_metrics(r,b,params["risk_free"]) for n,r in results.items()} for bn,b in benchmarks.items()}
@@ -432,7 +445,12 @@ def export_frames(results,benchmarks,prices,metadata,params,coverage,warnings):
     """Single source for CSV and Excel so both contain every active series."""
     rows=all_series(results,benchmarks)
     yield "Metriche",pd.DataFrame([{"role":role,"name":n,**r.metrics} for n,r,role in rows]),False
-    yield "Pesi",pd.DataFrame([{"series":i,"role":role,"name":n,"ticker":t,"weight":w} for i,(n,r,role) in enumerate(rows,1) for t,w in r.weights.items()]),False
+    funds=params.get("funding",{})
+    yield "Flussi",pd.DataFrame([{"role":role,"name":n,**{k:v for k,v in funds.get("portfolios" if role=="portfolio" else "benchmarks",{}).get(n,{}).items() if k!="amounts_eur"}, "contributed":r.metrics["contributed"]} for n,r,role in rows]),False
+    yield "Pesi",pd.DataFrame([{"series":i,"role":role,"name":n,"ticker":t,"weight":w,
+                                "monthly_target_eur":funds.get("portfolios" if role=="portfolio" else "benchmarks",{}).get(n,{}).get("payment",0)*w,
+                                "initial_target_eur":funds.get("portfolios" if role=="portfolio" else "benchmarks",{}).get(n,{}).get("initial",0)*w}
+                                for i,(n,r,role) in enumerate(rows,1) for t,w in r.weights.items()]),False
     yield "Prezzi EUR",prices,True
     yield "Metodo",pd.DataFrame([{"parametro":k,"valore":str(v)} for k,v in params.items()]+
           [{"parametro":"metodo "+k,"valore":v} for k,v in METHOD.items()]+[{"parametro":"avviso","valore":v} for v in warnings]),False

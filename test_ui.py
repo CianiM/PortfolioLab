@@ -76,7 +76,7 @@ class UITest(unittest.TestCase):
             w=app.session_state["lab_workspace"]
             self.assertEqual(w["slots"][0]["items"][0]["ticker"],"VWCE.MI")
             self.assertEqual(w["slots"][0]["items"][0]["weight"],100.)
-            next(x for x in app.number_input if x.label=="Peso (%)").set_value(80.).run()
+            next(x for x in app.text_input if x.label=="Peso (%)").set_value("80").run()
             self.assertTrue(next(b for b in app.button if b.label=="Esegui backtest").disabled)
             click(app,"Equipondera")
             self.assertEqual(app.session_state["lab_workspace"]["slots"][0]["items"][0]["weight"],100)

@@ -1,19 +1,21 @@
-PORTFOLIO LAB 4.0.0
+PORTFOLIO LAB 4.1.0
 ===================
 Aggiornamento della web app Streamlit esistente. Interfaccia italiana,
 tema scuro, nessuna integrazione AI o invio automatico a ChatGPT.
 
-AGGIORNAMENTO GITHUB (da 3.0.0 o precedenti)
+AGGIORNAMENTO GITHUB (da 4.0.0 o precedenti)
 -----------------------------------------
 Estrai lo ZIP. Carica nella stessa cartella di app.py tutti questi file
 in UN SOLO commit, sostituendo le versioni esistenti:
-  app.py
-  engine.py
+  app.py                   (aggiornato)
+  engine.py                (aggiornato)
+  portfolio_state.py       (aggiornato)
+  cashflows.py             (NUOVO, indispensabile)
+  glossary.py              (NUOVO, indispensabile)
   etf_catalog.py
   data_source.py
-  portfolio_state.py
-  benchmark_library.py    (NUOVO)
-  benchmark_library.json  (NUOVO, indispensabile)
+  benchmark_library.py
+  benchmark_library.json
   requirements.txt
   .streamlit/config.toml  (tema scuro)
 
@@ -23,10 +25,80 @@ contenuto di theme_config.txt. Se esiste già con tema scuro, lascialo.
 README, CATALOGO_BENCHMARK.md e file test sono facoltativi per il deploy.
 Non caricare lo ZIP direttamente: estrai i file e carica i contenuti.
 Non serve un nuovo deploy. Attendi l'aggiornamento automatico oppure
-apri Manage app > Reboot. Controlla la scritta Versione 4.0.0.
+apri Manage app > Reboot. Controlla la scritta Versione 4.1.0.
 Se non si aggiorna, verifica branch e app path nella dashboard Streamlit.
 Salva la configurazione JSON prima dell'aggiornamento per conservare i
-portafogli. I JSON configurazione v1 (3.0.0) sono importabili.
+portafogli. I JSON configurazione v1 (3.0.0) e v2 (4.0.0) sono importabili.
+Se avevi impostazioni numeriche con precisione superiore a 2 decimali,
+correggile prima di importarle (input ora a centesimi).
+
+NOVITÀ 4.1.0
+------------
+Budget dei confronti (sidebar):
+- Comune: flussi identici per tutti i portafogli e benchmark. Rata mensile
+  zero e capitale iniziale positivo = PIC. Con rata positiva = PAC.
+- Indipendente: ogni scheda (anche un benchmark di catalogo) ha un
+  selettore PAC/PIC e i propri valori. I valori nella sidebar diventano
+  soltanto predefiniti per le nuove schede; non sovrascrivono quelli
+  individuali già configurati.
+- PAC: capitale iniziale facoltativo + rata mensile positiva.
+- PIC: un solo versamento iniziale positivo, rata zero.
+- Prima chiusura mensile comune = ingresso: PAC investe subito anche
+  la prima rata; PIC investe tutta la somma. Non cambiano le regole del
+  ribilanciamento e della finestra storica comune.
+
+Composizione per Percentuale o Euro (in ciascun portafoglio o benchmark
+personalizzato):
+- Percentuale: inserisci i pesi, totale 100%; l'app mostra l'importo
+  teorico corrispondente al budget pertinente. Ripartizione al centesimo
+  con distribuzione deterministica dei residui quando il totale è 100%.
+- Euro: inserisci gli importi dei singoli strumenti. Nel PAC gli importi
+  sono riferiti a ogni rata e i pesi così ricavati valgono anche per il
+  capitale iniziale. Nel PIC gli importi costituiscono l'unico versamento.
+  In budget comune la somma deve coincidere con il budget; i pulsanti
+  permettono di riscalare la composizione o utilizzare il totale come
+  nuovo budget comune. Gli altri portafogli in euro possono richiedere
+  un adeguamento. In budget indipendente la somma determina il versamento.
+  I pesi effettivi vengono calcolati dagli importi senza arrotondamento
+  al centesimo di percentuale; passando a Percentuale si arrotondano i
+  pesi a 2 decimali, distribuendo i residui per raggiungere 100%.
+- I benchmark predefiniti mantengono i pesi fissi; si possono duplicare
+  per modificarli. Salva / aggiorna salva solo i pesi del modello,
+  arrotondati a 2 decimali, non il suo schema di versamento. La
+  configurazione JSON completa salva invece le schede e i loro flussi.
+
+Interpretazione:
+- Con flussi diversi, il valore finale non è un confronto omogeneo di
+  performance. Delta capitale = delta versato + delta guadagno; XIRR
+  considera i flussi effettivi, mentre TWR li neutralizza contabilmente.
+  I flussi possono comunque cambiare la composizione reale se i pesi
+  divergono tra ribilanciamenti.
+- La scheda Sintesi mostra i flussi, e il grafico capitale include una
+  linea puntinata per ogni schema distinto. Recap ed export riportano
+  i confronti, senza graduatorie di capitale nel caso di flussi diversi.
+- In tutte le cinque schede (più confronto benchmark) è presente una
+  sezione espandibile Dettagli e metodologia con definizioni, formule,
+  interpretazione e limiti. Nessuna AI.
+
+VALIDAZIONE NUMERICA
+--------------------
+Campi liberi numerici: capitale, rata, PIC e importi da 0 a
+1.000.000.000.000 EUR; pesi da 0 a 100%; tasso privo di rischio annuo
+da -99% a +100%. Limiti inclusivi, massimo due decimali, punto o virgola
+come separatore decimale. Niente migliaia, lettere, simboli, notazione
+scientifica, valori non finiti o valori fuori intervallo.
+Per poter scrivere e vedere errori espliciti, i campi usano input di testo
+controllati invece di number_input. Un dato non valido genera un preciso
+avviso, mantiene l'ultimo valore valido nello stato e blocca l'esecuzione
+finché non è corretto. Anche il pulsante di aggiunta di un candidato
+viene disabilitato se il relativo peso/importo è invalido. Una composizione
+o un budget complessivamente non valido (es. tutti zero, importi oltre il
+limite) viene rifiutato separatamente. La configurazione esportata non
+contiene il testo numerico invalido.
+Il numero portafogli e la finestra rolling sono menu a opzioni finite;
+le date sono controlli calendario con limiti. Non sono campi numerici
+liberi. L'importazione JSON è verificata separatamente.
+Usa i test automatici inclusi (test_cashflows.py e gli altri).
 
 BENCHMARK
 ---------
@@ -44,15 +116,16 @@ BENCHMARK
 - Il salvataggio di un modello non lo aggiunge automaticamente al test.
   Solo i benchmark attivi e i portafogli visibili partecipano al calcolo.
 - La simulazione usa gli stessi prezzi, valuta EUR, calendario comune,
-  rate, capitale iniziale e frequenza di ribilanciamento per tutti.
+  frequenza di ribilanciamento per tutti; i flussi possono essere individuali.
   Non è un confronto con curve storiche copiate dai siti esterni: ricrea
   le allocazioni con strumenti disponibili e reali prezzi adjusted.
 - Gli ETF USA non UCITS sono inclusi come proxy di analisi per mantenere
   lo storico e l'esposizione; non implicano acquistabilità in UE.
 - Il catalogo è statico e documentato, non aggiornato automaticamente
   da Portfolio Charts / LazyPortfolioETF. Yahoo rimane la fonte prezzi.
-- Il JSON analisi v3 contiene portfolio, benchmarks, confronti di tutte
-  le coppie e provenienza. Il JSON di configurazione v2 è distinto.
+- Il JSON analisi v4 contiene portafogli, benchmark, flussi individuali,
+  confronti di tutte le coppie e provenienza. Il JSON di configurazione
+  v3 è distinto e retrocompatibile con i precedenti.
 - Il recap e gli export non chiamano ChatGPT: il JSON analisi si crea
   solo al clic di Genera JSON per ChatGPT, poi si scarica manualmente.
 
@@ -80,7 +153,7 @@ COMPOSIZIONE E CONFIGURAZIONI
    i prezzi storici o i risultati. Un CSV prezzi va ricaricato a parte.
    I dati importati non locali vengono marcati come dichiarati e non
    verificati. Non c'e' un database persistente; salva il JSON prima di
-   chiudere la sessione. Le bozze della vecchia UI non vengono migrate.
+   chiudere la sessione. Le bozze della vecchia UI non vengono migrate tra sessioni; salva il JSON.
 7. Il pulsante Carica esempi A/B/C sostituisce le composizioni previa
    conferma. Dopo una modifica attiva, risultati e JSON analisi vecchi
    vengono invalidati. Ogni calcolo nuovo riceve ID grafici univoci.
@@ -189,13 +262,12 @@ TEST
 ----
 python3 -m pip install -r requirements.txt
 python3 -m pip install openpyxl
-python3 -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks
-32 test automatici superati (Streamlit AppTest, dati sintetici per i
-backtest; stato, import/export, duplicazione, equiponderazione,
-regressione 3 -> 1 portafoglio + benchmark, tema grafici, motore).
-Controllo prezzi reali: tutti i 33 strumenti del catalogo sono stati
-scaricati da Yahoo Finance, convertiti in EUR e usati per simulare i 26
-benchmark dal 2017 fino all'ultimo mese concluso (novembre 2026).
-22 modelli iniziano a gennaio 2017, i quattro globali bilanciati
-a novembre 2017 (EUNA.DE). Disponibilità futura non garantita.
-Verifica il layout sul telefono e il deploy Streamlit dopo il commit.
+python3 -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows
+45 test automatici (inclusi subtest per limiti numerici, testo, NaN, Inf,
+decimali e import configurazione; Streamlit AppTest con dati sintetici).
+Controllo prezzi reali del catalogo 4.0.0 (invariato nella 4.1.0):
+33 strumenti scaricati e 26 benchmark simulati dal 2017 al 30/11/2026.
+22 modelli iniziano a gennaio 2017, 4 globali bilanciati a novembre 2017.
+I prezzi reali non sono stati riscaricati per la 4.1.0. La disponibilità
+del provider va verificata in esecuzione. Verifica il layout sul telefono
+e il deploy Streamlit dopo il commit.

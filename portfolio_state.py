@@ -9,7 +9,9 @@ from etf_catalog import valid_isin, profile_url, starter_rows, instrument_kind
 
 from benchmark_library import (MODELS, MAX_BENCHMARKS, MAX_SAVED, catalog_registry, custom_slot, model_slot)
 
-SCHEMA = "portfolio_lab_config/v2"
+from cashflows import (BUDGET_MODES, STRATEGIES, ALLOCATION_MODES, slot_mode, sync_weights, copy_options, checked_number, amount_total)
+
+SCHEMA = "portfolio_lab_config/v3"
 LIMIT = 5
 MAX_ITEMS = 100
 REBALANCES = ["Annuale", "Trimestrale", "Mensile", "Nessuno"]
@@ -29,7 +31,7 @@ def new_workspace():
 
 def default_settings():
     return {"start":"2017-01-01","end":date.today().isoformat(),"initial":3000.,
-            "payment":200.,"rebalance":"Annuale","risk_free_pct":0.,"source":SOURCES[0]}
+            "payment":200.,"budget_mode":"Comune","rebalance":"Annuale","risk_free_pct":0.,"source":SOURCES[0]}
 
 def ticker_ok(ticker):
     return isinstance(ticker,str) and bool(re.fullmatch(r"\^?[A-Z0-9][A-Z0-9.=-]{0,29}",ticker)) and not valid_isin(ticker)
@@ -75,6 +77,7 @@ def duplicate(workspace,slot_id):
         name=f"{root} {n}"; n+=1
     target["name"]=name
     target["items"]=[new_item(x["ticker"],x["weight"]) for x in source["items"]]
+    copy_options(source,target)
     if idx>=workspace["count"]:
         slots.insert(workspace["count"],slots.pop(idx))
         workspace["count"]+=1
@@ -89,6 +92,11 @@ def _materialize_slots(slots,registry,benchmark=False):
         names.add(name.casefold())
         if not slot["items"]:
             errors.append(f"{label}: aggiungi almeno uno strumento."); continue
+        if slot_mode(slot)=="Euro":
+            try:
+                checked_number(amount_total(slot),"money")
+                sync_weights(slot)
+            except ValueError as exc: errors.append(f"{label}: {exc}")
         total=sum(x["weight"] for x in slot["items"])
         if not math.isclose(total,100,abs_tol=.001): errors.append(f"{label}: somma pesi {total:.2f}%, deve essere 100%.")
         seen=set(); ids=set()
@@ -132,6 +140,7 @@ def default_registry():
 
 def dump_config(workspace,registry,settings):
     workspace=migrate_workspace(deepcopy(workspace))
+    for slot in workspace["slots"]+workspace["benchmarks"]+workspace["saved_benchmarks"]: sync_weights(slot)
     tickers={x["ticker"] for s in workspace["slots"]+workspace["benchmarks"]+workspace["saved_benchmarks"] for x in s["items"]}
     return json.dumps({"schema":SCHEMA,"workspace":workspace,"instruments":{t:registry[t] for t in sorted(tickers)},
                        "settings":settings},ensure_ascii=False,indent=2,allow_nan=False).encode("utf-8")
@@ -150,7 +159,7 @@ def load_config(data):
     if len(data)>1_000_000: raise ValueError("Configurazione troppo grande (massimo 1 MB).")
     try:
         obj=json.loads(data)
-        if obj["schema"] not in (SCHEMA,"portfolio_lab_config/v1"): raise ValueError("Schema non riconosciuto: usa il JSON configurazione, non il JSON analisi.")
+        if obj["schema"] not in (SCHEMA,"portfolio_lab_config/v1","portfolio_lab_config/v2"): raise ValueError("Schema non riconosciuto: usa il JSON configurazione, non il JSON analisi.")
         w=obj["workspace"]; count=w["count"]
         if type(count) is not int or not 1<=count<=LIMIT or len(w["slots"])!=LIMIT: raise ValueError("Numero di schede non valido.")
         registry=default_registry()
@@ -169,6 +178,19 @@ def load_config(data):
                 "type":typ,"identity_source":"Import configurazione (dati dichiarati)",
                 "identity_status":"Identità importata, non riconvalidata","confirmed":False,
                 "justetf_url":profile_url(isin) if isin and item_kind({"type":typ})=="ETP" else ""}
+        def restore_options(raw,dest):
+            mode=raw.get("allocation_mode","Percentuale")
+            if mode not in ALLOCATION_MODES or (dest.get("model_id") and mode!="Percentuale"):
+                raise ValueError("Modalità allocazione non valida.")
+            dest["allocation_mode"]=mode
+            if mode=="Euro":
+                for x,y in zip(raw["items"],dest["items"]):
+                    y["amount"]=checked_number(x["amount"],"money")
+                sync_weights(dest)
+            f=raw.get("funding")
+            if f is not None:
+                if f["strategy"] not in STRATEGIES: raise ValueError("Strategia flussi non valida.")
+                dest["funding"]={"strategy":f["strategy"],"initial":checked_number(f["initial"],"money"),"payment":checked_number(f["payment"],"money")}
         out=new_workspace(); out["count"]=count
         for dest,s in zip(out["slots"],w["slots"]):
             dest["name"]=_string(s["name"],80)
@@ -176,7 +198,9 @@ def load_config(data):
             for x in s["items"]:
                 t=x["ticker"]
                 if t not in obj["instruments"]: raise ValueError(f"{t}: identità mancante.")
-                add_item(dest,registry[t],_number(x["weight"],0,100),registry)
+                weight=_number(x["weight"],0,100) if slot_mode(s)=="Euro" else checked_number(x["weight"],"weight")
+                add_item(dest,registry[t],weight,registry)
+            restore_options(s,dest)
         w=migrate_workspace(w)
         def import_benchmarks(key,limit):
             raw=w[key]
@@ -192,11 +216,13 @@ def load_config(data):
                 for x in item["items"]:
                     t=x["ticker"]
                     if t not in obj["instruments"]: raise ValueError(f"{t}: identità mancante.")
-                    add_item(dest,registry[t],_number(x["weight"],0,100),registry,True)
+                    weight=_number(x["weight"],0,100) if slot_mode(item)=="Euro" else checked_number(x["weight"],"weight")
+                    add_item(dest,registry[t],weight,registry,True)
                 if m_id and key=="benchmarks":
                     m=MODELS.get(m_id)
                     if m and m["name"]==name and m["weights"]=={i["ticker"]:i["weight"] for i in dest["items"]}:
                         dest=model_slot(m_id)
+                restore_options(item,dest)
                 slots.append(dest)
             return slots
         out["benchmarks"]=import_benchmarks("benchmarks",MAX_BENCHMARKS)
@@ -207,8 +233,10 @@ def load_config(data):
             d=date.fromisoformat(s[k])
             if not min_date<=d<=date.today(): raise ValueError("Data fuori intervallo.")
             settings[k]=d.isoformat()
-        for k in ("initial","payment"): settings[k]=_number(s[k],0,1e12)
-        settings["risk_free_pct"]=_number(s["risk_free_pct"],-99,100)
+        for k in ("initial","payment"): settings[k]=checked_number(s[k],"money")
+        settings["risk_free_pct"]=checked_number(s["risk_free_pct"],"risk_free")
+        settings["budget_mode"]=s.get("budget_mode","Comune")
+        if settings["budget_mode"] not in BUDGET_MODES: raise ValueError("Modalità budget non valida.")
         if s["rebalance"] not in REBALANCES or s["source"] not in SOURCES: raise ValueError("Opzione non valida.")
         settings.update(rebalance=s["rebalance"],source=s["source"])
         return out,registry,settings

@@ -71,10 +71,10 @@ class BenchmarkTests(unittest.TestCase):
         click(app,"Aggiungi benchmark")
         click(app,"Duplica come personalizzato")
         next(x for x in app.text_input if x.label=="Nome benchmark").set_value("Mio bilanciato").run()
-        weights=[x for x in app.number_input if x.label=="Peso benchmark (%)"]
-        weights[0].set_value(70.).run()
-        weights=[x for x in app.number_input if x.label=="Peso benchmark (%)"]
-        weights[1].set_value(30.).run()
+        weights=[x for x in app.text_input if x.label=="Peso benchmark (%)"]
+        weights[0].set_value("70").run()
+        weights=[x for x in app.text_input if x.label=="Peso benchmark (%)"]
+        weights[1].set_value("30").run()
         click(app,"Salva / aggiorna")
         w=app.session_state["lab_workspace"]
         self.assertEqual(len(w["saved_benchmarks"]),1)

@@ -1,0 +1,29 @@
+PORTFOLIO LAB 4.1.0 — rapporto di verifica
+Ambiente di test locale (nessun servizio AI, prezzi sintetici per i test della UI).
+Python 3.12.16 | Streamlit 1.69.0 | pandas 2.2.3 | numpy 2.3.5 | Plotly 6.9.0
+
+Comando: python -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows
+
+Matrice UI sui campi numerici
+Ogni campo libero è passato al parser validante. Ogni riga della matrice è testata con minimo, massimo, sotto minimo, sopra massimo e lettere.
+Campi globali: capitale iniziale EUR, rata EUR, tasso privo di rischio %.
+Composizioni: peso portafoglio e peso benchmark; importi euro di portafoglio e benchmark.
+Flussi indipendenti: capitale iniziale e rata per portafoglio, capitale iniziale e rata per benchmark; versamento unico (stessa funzione PIC).
+Aggiunta strumenti: peso/importo in euro per candidato portafoglio e benchmark.
+Per ciascun valore fuori intervallo o alfabetico: avviso specifico, nessuna eccezione Streamlit, backtest o aggiunta bloccati, ultimo valore valido conservato.
+Per gli estremi validi: nessun avviso di formato/range; eventuale somma non valida o budget nullo è controllato separatamente.
+Altri subtest del parser: vuoto, NaN, Inf, più di due decimali, notazione scientifica, separatori migliaia, simboli, numeri e lettere misti.
+Date e numero portafogli/rolling: controlli calendario e menu a opzioni finite, non caselle numeriche libere.
+
+Test di simulazione
+- PIC con depositi successivi pari a zero; PAC a rate con uguale capitale cumulato ma entrate in tempi differenti.
+- Delta capitale = delta versato + delta guadagno; verifica di TWR identico su singolo strumento in crescita costante.
+- 0, massimo EUR, tasso privo di rischio minimo e massimo: il motore produce un risultato finito quando almeno un flusso è positivo.
+- Configurazione JSON v1/v2/v3, duplicazione e persistenza delle schede, allineamento al centesimo.
+- Flussi individuali di benchmark e portafogli, euro e percentuali, gestione di somma oltre il limite.
+- Modifica o rimozione dei dati: invalidazione dei risultati precedenti e del JSON analisi, nuovo calcolo dopo correzione.
+- Esportazioni indipendenti, nessuna chiamata a ChatGPT, catalogo 26 benchmark invariato.
+
+Nota: test locali, non test del deploy effettivo su Streamlit Community Cloud o di iPhone. Non è stato riscaricato l'intero storico reale nella 4.1.0.
+
+Esito finale sulla versione consegnata: 45 test, nessun errore o fallimento (30,901 s).

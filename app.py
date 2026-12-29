@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-APP_VERSION = "4.2.1"
+APP_VERSION = "4.2.2"
 EXPECTED_ENGINE_VERSION = "4.1.0"
 EXPECTED_CONFIG_SCHEMA = "portfolio_lab_config/v3"
 
@@ -45,6 +45,7 @@ try:
                            slot_mode, amount_total, sync_weights, ensure_funding, terms, target_budget,
                            switch_mode, distribute_euros, copy_options, funding_maps, apportion, cents)
     from glossary import render_details
+    from table_styles import ranked_table
 except ImportError as exc:
     stop_incompatible(f"Importazione non riuscita ({exc.name or 'modulo o funzione mancante'}).")
 
@@ -159,6 +160,17 @@ REL={"cagr_difference":("Δ CAGR","pp"),"final_value_difference":("Δ capitale",
      "beta":("Beta","num"),"alpha_annual_arithmetic":("Alpha ann. aritmetico","pct"),
      "tracking_error":("Tracking error","pct"),"information_ratio":("Information ratio","num"),
      "outperformance_months":("Mesi sopra benchmark","pct")}
+METRIC_DIRECTIONS={
+    "xirr":"max","cagr":"max","total_twr":"max","volatility":"min",
+    "max_drawdown":"max","sharpe":"max","sortino":"max","calmar":"max",
+    "downside_deviation":"min","positive_months":"max","underwater_fraction":"min",
+    "longest_completed_recovery_months":"min","open_recovery_months":"min",
+}
+REL_DIRECTIONS={"cagr_difference":"max","xirr_difference":"max",
+                "alpha_annual_arithmetic":"max","information_ratio":"max","outperformance_months":"max",
+                "final_value_difference":"max","profit_difference":"max"}
+RANK_LEGEND="Verde chiaro: migliore valore confrontabile · Rosso chiaro: peggiore valore confrontabile. Parità agli estremi: stesso colore; colonne tutte uguali, dati mancanti o non ordinabili restano neutri."
+
 def validate_comparison_rows(rows,results,benchmarks):
     """Reject incomplete or incompatible engine output before publishing a run."""
     required={"Portafoglio","Benchmark","same_cashflows",*REL}
@@ -191,6 +203,10 @@ COLORS=["#38BDF8","#F6BD60","#49D6A4","#B89CF5","#F687A0","#4AA7BC","#A3C36A","#
 
 def metric_table(data,defs):
     return pd.DataFrame({name:{label:fmt(m.get(k,np.nan),kind) for k,(label,kind) in defs.items()}
+                         for name,m in data.items()}).T
+
+def metric_numbers(data,defs):
+    return pd.DataFrame({name:{label:m.get(k,np.nan) for k,(label,_) in defs.items()}
                          for name,m in data.items()}).T
 
 BENCH_COLORS=["#C8D4E8","#EF9CDA","#E2D485"]
@@ -470,6 +486,16 @@ with st.sidebar:
                            logical="risk_free",help="Usato per Sharpe, Sortino e alpha.")
     risk_free=(settings["risk_free_pct"] if rf_input is None else rf_input)/100
     st.caption("Periodo, versamenti e ribilanciamento sono nel pannello Simulazione, sotto portafogli e benchmark.")
+    st.divider()
+    st.header("Visualizzazione")
+    touch_ready=bool(touch_charts is not None and getattr(touch_charts,"SCHEMA",None)=="portfolio_lab_touch/v1" and touch_charts.available())
+    if touch_ready:
+        chart_mode=st.radio("Grafici temporali",["Touch","Plotly classico"],key="time_chart_mode",
+                            help="Touch: trascina, pizzica e usa Tutto per ripristinare il periodo. Plotly classico mantiene il layout precedente.")
+    else:
+        chart_mode="Plotly classico"
+        st.radio("Grafici temporali",["Plotly classico"],disabled=True,key="time_chart_fallback")
+        st.caption("Modalità Touch non disponibile.")
 
 st.subheader("Composizione")
 st.selectbox("Numero di portafogli da confrontare",[1,2,3,4,5],index=workspace["count"]-1,key=f"count_{rev}",on_change=set_count)
@@ -829,10 +855,10 @@ with composition_container:
                 rows=[{"Strumento":INSTRUMENTS[t]["name"],"ISIN":INSTRUMENTS[t]["isin"],"Ticker":t,"Peso %":w,"Struttura":INSTRUMENTS[t]["structure"],"Prima data dal 2017":INSTRUMENTS[t].get("history_first","Da verificare")} for t,w in m["weights"].items()]
                 st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
                 if any(INSTRUMENTS[t]["structure"]=="USA" for t in m["weights"]): st.caption("ETF quotati USA non UCITS: proxy per il backtest, non garanzia di acquistabilità in UE.")
-                if st.button("Aggiungi benchmark",disabled=len(active)>=MAX_BENCHMARKS or any(s.get("model_id")==mid or s["name"].casefold()==m["name"].casefold() for s in active),key=f"add_model_{rev}"):
+                if st.button("Aggiungi benchmark",type="primary",disabled=len(active)>=MAX_BENCHMARKS or any(s.get("model_id")==mid or s["name"].casefold()==m["name"].casefold() for s in active),key=f"add_model_{rev}"):
                     active.append(model_slot(mid)); structural_change()
             else:
-                st.button("Aggiungi benchmark",disabled=True,key=f"add_model_{rev}")
+                st.button("Aggiungi benchmark",type="primary",disabled=True,key=f"add_model_{rev}")
         else:
             if st.button("Nuovo benchmark personalizzato",disabled=len(active)>=MAX_BENCHMARKS,key=f"add_custom_{rev}"):
                 active.append(custom_slot(unique_name("Benchmark personalizzato",active))); structural_change()
@@ -969,13 +995,7 @@ with st.container(key=result_key("results")):
     report=recap_many(results,benches,rf)
     st.divider()
     st.subheader("Risultati")
-    touch_ready=bool(touch_charts is not None and getattr(touch_charts,"SCHEMA",None)=="portfolio_lab_touch/v1" and touch_charts.available())
-    if touch_ready:
-        chart_mode=st.radio("Grafici temporali",["Touch","Plotly classico"],horizontal=True,
-                            key="time_chart_mode",
-                            help="Touch: trascina, pizzica e usa Tutto per ripristinare il periodo. Plotly classico mantiene il layout precedente.")
-    else:
-        chart_mode="Plotly classico"
+    if not touch_ready:
         st.warning("Componente Touch non disponibile. Carica touch_charts.py e l'intera cartella touch_chart_frontend su GitHub; i risultati restano consultabili con Plotly.")
     st.caption(f"Periodo effettivo comune: {prices.index[0]:%d/%m/%Y} – {prices.index[-1]:%d/%m/%Y} · {len(prices)-1} rendimenti mensili · {params['price_source']}")
     for warning in warnings: st.warning(warning)
@@ -1017,24 +1037,44 @@ with st.container(key=result_key("results")):
                 for t in item["note"]: st.caption(t)
         st.markdown("#### Flussi simulati")
         flowrows=[]
+        all_series_for_rank=[*results.values(),*benches.values()]
+        comparable_cashflows=all(r.path.deposit.equals(all_series_for_rank[0].path.deposit) for r in all_series_for_rank)
         for role,series in (("portfolios",results),("benchmarks",benches)):
             for n,r in series.items():
                 f=params["funding"][role][n]
                 flowrows.append({"Serie":n if role=="portfolios" else f"Benchmark · {n}","Tipo":f["strategy"],
-                                 "Capitale iniziale":fmt(f["initial"],"euro"),"Rata mensile":fmt(f["payment"],"euro"),
-                                 "Totale versato":fmt(r.metrics["contributed"],"euro"),"Guadagno":fmt(r.metrics["profit"],"euro")})
-        render_table(pd.DataFrame(flowrows),"funding",hide_index=True)
+                                 "Capitale iniziale":f["initial"],"Rata mensile":f["payment"],
+                                 "Totale versato":r.metrics["contributed"],"Guadagno":r.metrics["profit"]})
+        flow_numeric=pd.DataFrame(flowrows)
+        flow_display=flow_numeric.copy()
+        for col in ("Capitale iniziale","Rata mensile","Totale versato","Guadagno"):
+            flow_display[col]=flow_numeric[col].map(lambda v:fmt(v,"euro"))
+        render_table(ranked_table(flow_display,flow_numeric,{"Guadagno":"max"} if comparable_cashflows else {}),"funding",hide_index=True)
         st.markdown("#### Metriche")
+        st.caption(RANK_LEGEND)
         all_metrics={n:r.metrics for n,r in results.items()}
         all_metrics.update({f"Benchmark · {n}":r.metrics for n,r in benches.items()})
-        render_table(metric_table(all_metrics,METRICS),"metrics")
-        st.caption("CAGR e drawdown su indice TWR al netto dei flussi contabili; XIRR considera importi e date dei flussi effettivi.")
+        directions={METRICS[k][0]:direction for k,direction in METRIC_DIRECTIONS.items()}
+        if comparable_cashflows:
+            directions.update({"Capitale finale":"max","Guadagno":"max"})
+        numbers=metric_numbers(all_metrics,METRICS)
+        recovery_label=METRICS["longest_completed_recovery_months"][0]
+        # Zero records no completed recovery, not a measured zero-duration one.
+        recovery_groups=["completed" if v>0 else None for v in numbers[recovery_label]]
+        render_table(ranked_table(metric_table(all_metrics,METRICS),numbers,directions,{recovery_label:recovery_groups}),"metrics")
+        st.caption("CAGR e drawdown su indice TWR al netto dei flussi contabili; XIRR considera importi e date dei flussi effettivi. Capitale e guadagno si evidenziano solo con flussi identici; importi versati, conteggi e recuperi non conclusi non ricevono una classifica di durata conclusa.")
         render_details("Sintesi")
         if benches:
             st.markdown("#### Confronto con benchmark")
             rows=run["comparison_rows"]
             df=pd.DataFrame([{"Portafoglio":row["Portafoglio"],"Benchmark":row["Benchmark"],"Flussi identici":"Sì" if row["same_cashflows"] else "No",**{label:fmt(row[k],kind) for k,(label,kind) in REL.items()}} for row in rows])
-            render_table(df,"benchmark_metrics",hide_index=True)
+            relative_numeric=pd.DataFrame([{label:row[k] for k,(label,_) in REL.items()} for row in rows])
+            relative_directions={REL[k][0]:v for k,v in REL_DIRECTIONS.items()}
+            # Compare portfolios against the SAME benchmark, not unlike models.
+            # Monetary differences only among rows with identical cashflows.
+            relative_groups={REL[k][0]:[row["Benchmark"] if (k not in {"final_value_difference","profit_difference"} or row["same_cashflows"]) else None for row in rows] for k in REL_DIRECTIONS}
+            render_table(ranked_table(df,relative_numeric,relative_directions,relative_groups),"benchmark_metrics",hide_index=True)
+            st.caption("Colori per confronto con lo stesso benchmark. Beta, tracking error e differenze di versato restano neutri: il loro minimo o massimo non indica da solo una performance migliore.")
             render_details("Confronto con benchmark")
             with st.expander("Recap dei benchmark"):
                 for n,item in report["benchmarks"].items():
@@ -1099,7 +1139,8 @@ with st.container(key=result_key("results")):
         st.markdown("#### Contributi al rischio")
         if rc.notna().any():
             df=pd.DataFrame({"Peso":pd.Series(r.weights),"Quota varianza":rc,"CAGR strumento":pd.Series(d["asset_cagr"])})
-            render_table(df.map(lambda v:fmt(v)),"risk_contribution")
+            render_table(ranked_table(df.map(lambda v:fmt(v)),df,{"CAGR strumento":"max"}),"risk_contribution")
+            st.caption("Per gli strumenti si evidenzia soltanto il CAGR; peso e quota di varianza non hanno un valore ottimale universale.")
         else: st.caption("Non definito per varianza nulla.")
         st.caption("Contributi alla varianza ai pesi obiettivo, basati sulla covarianza storica (possono essere negativi). Non sono esposizioni ai titoli sottostanti.")
         render_details("Diversificazione")
@@ -1111,24 +1152,37 @@ with st.container(key=result_key("results")):
         tables=[]
         for i,(n,r) in enumerate(all_res):
             info=r.rolling[str(h)]
-            tables.append({"Portafoglio":n,"Finestre":info["windows"],"Min":fmt(info["min"]),"Mediana":fmt(info["median"]),
-                           "Max":fmt(info["max"]),"Positive":fmt(info["positive_fraction"])})
+            tables.append({"Portafoglio":n,"Finestre":info["windows"],"Min":info["min"],"Mediana":info["median"],
+                           "Max":info["max"],"Positive":info["positive_fraction"]})
             rr=r.rolling_series[h]
             if len(rr): fig.add_scatter(x=rr.index,y=rr*100,name=n,mode="lines",line=dict(color=COLORS[i%len(COLORS)] if i<len(results) else BENCH_COLORS[i-len(results)],dash="solid" if i<len(results) else ["dash","dashdot","longdash"][i-len(results)]))
-        render_table(pd.DataFrame(tables),"rolling_table",hide_index=True)
+        rolling_numeric=pd.DataFrame(tables)
+        rolling_display=rolling_numeric.copy()
+        rolling_directions={col:"max" for col in ("Min","Mediana","Max","Positive")}
+        for col in rolling_directions: rolling_display[col]=rolling_numeric[col].map(fmt)
+        render_table(ranked_table(rolling_display,rolling_numeric,rolling_directions),"rolling_table",hide_index=True)
+        st.caption(RANK_LEGEND)
         if fig.data:
             fig.update_layout(height=370,yaxis_title="CAGR finestra (%)",legend=dict(orientation="h",y=-.2),hovermode="x unified")
             render_time_plot(fig,f"rolling_{h}")
         else: st.info("Periodo insufficiente per questa finestra.")
         st.caption("Finestre sovrapposte: frequenze storiche, non probabilità future.")
         st.markdown("#### Rendimenti per anno")
-        yearly={}
+        yearly={}; annual_numbers={}; annual_groups={}
         for n,r in all_res:
             key=n
             while key in yearly: key+=" (benchmark)"
             yearly[key]={y:fmt(v["return"])+("" if v["complete"] else f" ({v['months']}m)") for y,v in r.annual.items()}
-        render_table(pd.DataFrame(yearly),"calendar_years")
-        st.caption("Gli anni parziali sono indicati con il numero di rendimenti mensili disponibili.")
+            annual_numbers[key]={y:v["return"] for y,v in r.annual.items()}
+            annual_groups[key]={y:v["months"] for y,v in r.annual.items()}
+        # Rows are series; each column is a single calendar year, allowing
+        # fair best/worst comparison across portfolios for that year.
+        calendar_display=pd.DataFrame.from_dict(yearly,orient="index").sort_index(axis=1)
+        calendar_numeric=pd.DataFrame.from_dict(annual_numbers,orient="index").reindex_like(calendar_display)
+        calendar_months=pd.DataFrame.from_dict(annual_groups,orient="index").reindex_like(calendar_display)
+        calendar_groups={year:[int(v) if pd.notna(v) else None for v in calendar_months[year]] for year in calendar_display.columns}
+        render_table(ranked_table(calendar_display,calendar_numeric,{year:"max" for year in calendar_display.columns},calendar_groups),"calendar_years")
+        st.caption("Un anno per colonna: i colori confrontano le serie nello stesso anno e con lo stesso numero di mesi. Gli anni parziali indicano il numero di rendimenti mensili disponibili.")
         render_details("Robustezza")
     with tabs[4]:
         st.markdown("#### Esportazione")

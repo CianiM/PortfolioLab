@@ -6,25 +6,47 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from engine import (VERSION, COLS, DEFAULT_ROWS, METHOD, HORIZONS, parse_portfolios,
-                    align_monthly, simulate, relative_metrics, recap_many, build_payload_many, export_excel_many, comparisons, export_frames)
-from data_source import yahoo_prices, csv_prices
-from etf_catalog import (discover, starter_rows, valid_isin, parse_query, profile_url,
-                         manual_listing, registry_record, JUSTETF_SCREENER)
-
-from portfolio_state import (new_workspace, new_item, default_settings, materialize, duplicate, equalize, add_item,
-                             dump_config, load_config, validate_instrument, item_kind, REBALANCES, SOURCES,
-                             materialize_benchmarks, default_registry, migrate_workspace)
-from benchmark_library import (MODELS, INSTRUMENTS, CATEGORIES, MAX_BENCHMARKS, MAX_SAVED, model_slot, custom_slot, clone_custom, unique_name, provenance)
-
-from cashflows import (MAX_EUR, BUDGET_MODES, STRATEGIES, ALLOCATION_MODES, parse_numeric, numeric_text,
-                       slot_mode, amount_total, sync_weights, ensure_funding, terms, target_budget,
-                       switch_mode, distribute_euros, copy_options, funding_maps, apportion, cents)
-from glossary import render_details
-
-APP_VERSION = "4.1.0"
+APP_VERSION = "4.1.1"
+EXPECTED_ENGINE_VERSION = "4.1.0"
+EXPECTED_CONFIG_SCHEMA = "portfolio_lab_config/v3"
 
 st.set_page_config(page_title="ETF Portfolio Lab",page_icon="📊",layout="wide")
+
+def stop_incompatible(message):
+    st.session_state.pop("run",None)
+    st.session_state.pop("json_export",None)
+    st.error(f"Moduli incompatibili (Portfolio Lab {APP_VERSION}): {message} "
+             "Verifica che i file del rilascio siano nella stessa cartella e nello stesso branch su GitHub, "
+             "poi riavvia l'app (Manage app > Reboot).")
+    st.stop()
+
+try:
+    import engine
+    if getattr(engine,"VERSION",None)!=EXPECTED_ENGINE_VERSION:
+        stop_incompatible(f"engine.py: versione caricata {getattr(engine,'VERSION','non dichiarata')}; "
+                          f"attesa {EXPECTED_ENGINE_VERSION}.")
+    import portfolio_state
+    if getattr(portfolio_state,"SCHEMA",None)!=EXPECTED_CONFIG_SCHEMA:
+        stop_incompatible(f"portfolio_state.py: schema caricato {getattr(portfolio_state,'SCHEMA','non dichiarato')}; "
+                          f"atteso {EXPECTED_CONFIG_SCHEMA}.")
+    from engine import (VERSION, COLS, DEFAULT_ROWS, METHOD, HORIZONS, parse_portfolios,
+                        align_monthly, simulate, relative_metrics, recap_many, build_payload_many, export_excel_many, comparisons, export_frames)
+    from data_source import yahoo_prices, csv_prices
+    from etf_catalog import (discover, starter_rows, valid_isin, parse_query, profile_url,
+                             manual_listing, registry_record, JUSTETF_SCREENER)
+
+    from portfolio_state import (new_workspace, new_item, default_settings, materialize, duplicate, equalize, add_item,
+                                 dump_config, load_config, validate_instrument, item_kind, REBALANCES, SOURCES,
+                                 materialize_benchmarks, default_registry, migrate_workspace)
+    from benchmark_library import (MODELS, INSTRUMENTS, CATEGORIES, MAX_BENCHMARKS, MAX_SAVED, model_slot, custom_slot, clone_custom, unique_name, provenance)
+
+    from cashflows import (MAX_EUR, BUDGET_MODES, STRATEGIES, ALLOCATION_MODES, parse_numeric, numeric_text,
+                           slot_mode, amount_total, sync_weights, ensure_funding, terms, target_budget,
+                           switch_mode, distribute_euros, copy_options, funding_maps, apportion, cents)
+    from glossary import render_details
+except ImportError as exc:
+    stop_incompatible(f"Importazione non riuscita ({exc.name or 'modulo o funzione mancante'}).")
+
 st.markdown("""
 <style>
 .block-container {max-width: 1240px; padding-top: 2rem; padding-bottom: 4rem;}
@@ -64,6 +86,34 @@ REL={"cagr_difference":("Δ CAGR","pp"),"final_value_difference":("Δ capitale",
      "beta":("Beta","num"),"alpha_annual_arithmetic":("Alpha ann. aritmetico","pct"),
      "tracking_error":("Tracking error","pct"),"information_ratio":("Information ratio","num"),
      "outperformance_months":("Mesi sopra benchmark","pct")}
+def validate_comparison_rows(rows,results,benchmarks):
+    """Reject incomplete or incompatible engine output before publishing a run."""
+    required={"Portafoglio","Benchmark","same_cashflows",*REL}
+    expected={(n,b) for n in results for b in benchmarks}
+    found=set()
+    if not isinstance(rows,list):
+        raise ValueError("Risposta benchmark non valida: attesa una lista di confronti.")
+    for row in rows:
+        if not isinstance(row,dict):
+            raise ValueError("Risposta benchmark non valida: attesa una riga di metriche.")
+        missing=required-row.keys()
+        if missing:
+            raise ValueError("Risposta benchmark incompatibile: campi mancanti "
+                             +", ".join(sorted(missing))+
+                             f". Verifica engine.py ({EXPECTED_ENGINE_VERSION}) e riavvia Streamlit.")
+        pair=(row["Portafoglio"],row["Benchmark"])
+        if pair not in expected or pair in found:
+            raise ValueError("Risposta benchmark incoerente con i portafogli selezionati.")
+        found.add(pair)
+        if not isinstance(row["same_cashflows"],(bool,np.bool_)):
+            raise ValueError("Risposta benchmark non valida: indicatore flussi identici.")
+        for k in REL:
+            if not isinstance(row[k],(int,float,np.integer,np.floating)) or isinstance(row[k],(bool,np.bool_)):
+                raise ValueError(f"Risposta benchmark non valida: metrica {k}.")
+    if found!=expected:
+        raise ValueError("Risposta benchmark incompleta: mancano alcuni confronti.")
+    return rows
+
 COLORS=["#38BDF8","#F6BD60","#49D6A4","#B89CF5","#F687A0","#4AA7BC","#A3C36A","#E19B70"]
 
 def metric_table(data,defs):
@@ -100,7 +150,7 @@ def zipped_csv(results,benchmarks,prices,metadata,params,coverage,warnings):
     return out.getvalue()
 
 st.title("Portfolio Lab")
-st.caption(f"Versione {APP_VERSION} · Backtest storico in EUR · Nessuna chiamata AI")
+st.caption(f"Versione {APP_VERSION} · Motore {VERSION} · Backtest storico in EUR · Nessuna chiamata AI")
 ss=st.session_state
 if "lab_workspace" not in ss:
     ss.lab_workspace=new_workspace()
@@ -611,7 +661,7 @@ config_sig=repr((portfolios,benchmark_weights,params,identities,hashlib.sha256(u
 # Never render an earlier calculation after the input configuration changes.
 # Also invalidate sessions migrated from v2.0.0 (they have no per-run ID).
 previous_run=st.session_state.get("run")
-if previous_run and (not valid or previous_run.get("sig")!=config_sig or not previous_run.get("run_id")):
+if previous_run and (not valid or previous_run.get("sig")!=config_sig or not previous_run.get("run_id") or "comparison_rows" not in previous_run):
     st.session_state.pop("run",None)
     st.session_state.pop("json_export",None)
     st.info("Configurazione modificata: i risultati precedenti sono stati rimossi. Esegui un nuovo backtest.")
@@ -649,7 +699,8 @@ if st.button("Esegui backtest",type="primary",use_container_width=True,
             benches={n:simulate(prices,w,funding["benchmarks"][n]["initial"],funding["benchmarks"][n]["payment"],rebalance,risk_free) for n,w in benchmark_weights.items()}
             if len(schedules)>1: warnings.append("Flussi diversi (importi e/o distribuzione temporale): il capitale finale e il guadagno non sono confronti omogenei di rendimento. Il TWR neutralizza i flussi contabili ma i nuovi acquisti modificano i pesi se questi divergono.")
             if any(identities[t].get("structure")=="USA" for t in selected_tickers): warnings.append("ETF USA non UCITS: proxy di simulazione; non garanzia di acquistabilità UE. Tutti i risultati sono convertiti in EUR.")
-            st.session_state.run={"results":results,"benchmarks":benches,"prices":prices,
+            rows=validate_comparison_rows(comparisons(results,benches,risk_free),results,benches)
+            st.session_state.run={"results":results,"benchmarks":benches,"prices":prices,"comparison_rows":rows,
                                   "metadata":meta,"coverage":coverage,"warnings":warnings,"params":params,"sig":config_sig,"run_id":uuid4().hex}
     except Exception as e:
         st.error(f"Backtest non completato: {e}")
@@ -735,7 +786,7 @@ with st.container(key=result_key("results")):
         render_details("Sintesi")
         if benches:
             st.markdown("#### Confronto con benchmark")
-            rows=comparisons(results,benches,rf)
+            rows=run["comparison_rows"]
             df=pd.DataFrame([{"Portafoglio":row["Portafoglio"],"Benchmark":row["Benchmark"],"Flussi identici":"Sì" if row["same_cashflows"] else "No",**{label:fmt(row[k],kind) for k,(label,kind) in REL.items()}} for row in rows])
             render_table(df,"benchmark_metrics",hide_index=True)
             render_details("Confronto con benchmark")

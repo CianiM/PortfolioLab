@@ -1,7 +1,118 @@
-PORTFOLIO LAB 4.1.0
+PORTFOLIO LAB 4.2.0
 ===================
 Aggiornamento della web app Streamlit esistente. Interfaccia italiana,
 tema scuro, nessuna integrazione AI o invio automatico a ChatGPT.
+
+NOVITÀ 4.2.0 — GRAFICI TOUCH
+---------------------------
+Motore 4.1.0, dati storici, formule, recap, flussi ed export invariati.
+Nuovo renderer locale per evoluzione capitale, indice TWR, drawdown,
+rendimenti mensili e rolling: TradingView Lightweight Charts™ 5.2.0.
+Correlazioni, allocazione e rendimento/volatilità rimangono in Plotly.
+La voce Grafici temporali in Risultati consente di scegliere Touch
+(predefinito) o Plotly classico. Nessun servizio AI o feed TradingView.
+I dati restano quelli del backtest ed il rendering è nel browser.
+
+GESTURE
+- Trascina orizzontalmente con un dito per esplorare il periodo.
+- Pizzica con due dita per regolare lo zoom dell'asse temporale.
+- Scorri verticalmente per proseguire nella pagina.
+- Premi a lungo sul grafico per leggere data e valori (overlay e legenda).
+- Tocca le serie nella legenda per nasconderle/mostrarle; almeno una resta.
+- Seleziona 1M / 6M / 1A / 3A / 5A / Tutto; i periodi decorrono dall'ultima
+  chiusura disponibile, con almeno due osservazioni se possibili.
+- Espandi usa il fullscreen laddove permesso, altrimenti amplia il grafico
+  nella pagina. Riduci torna alla dimensione normale.
+- Il nuovo backtest ricrea i grafici con un'identità diversa. I normali
+  aggiornamenti (es. export) non sostituiscono le serie nella stessa analisi.
+
+AGGIORNAMENTO DA 4.1.3 (tre elementi indispensabili)
+-----------------------------------------------------
+Estrai lo ZIP. Nella stessa cartella GitHub in cui si trova app.py:
+  1. Sostituisci app.py.
+  2. Aggiungi touch_charts.py.
+  3. Aggiungi la CARTELLA intera touch_chart_frontend/ senza appiattirla.
+     Al suo interno devono esserci:
+       index.html
+       chart.js
+       chart.css
+       lightweight-charts.standalone.production.js
+       LICENSE.txt
+       NOTICE.txt
+Il file JS ufficiale è già incluso e servito dalla stessa app: non occorre
+installare Node, npm, aggiungere dipendenze Python o utilizzare CDN.
+Carica tutti questi elementi nello stesso commit su main e fai Reboot.
+Controlla Versione 4.2.0 · Motore 4.1.0, avvia un nuovo backtest e scegli Touch.
+Se il componente o i suoi file non sono disponibili, l'app segnala il
+problema ed usa Plotly classico, senza interrompere i risultati.
+I test e documenti sono facoltativi per il deploy.
+
+CREDITI E LICENZA
+TradingView Lightweight Charts™ 5.2.0, © TradingView, Inc.
+https://www.tradingview.com/ — Apache License 2.0.
+Il bundle ufficiale npm è non modificato. Licenza ed effettivo NOTICE del
+rilascio sono inclusi nella cartella del componente; attribuzione nel grafico.
+Non è integrato alcun feed market data o widget TradingView.
+
+VERIFICA BROWSER FACOLTATIVA (solo locale, non necessaria al deploy)
+python -m pip install playwright
+python -m playwright install chromium
+python verify_touch_browser.py
+Il test avvia temporaneamente Streamlit con prezzi sintetici ed emula
+un telefono 390 x 844, poi una finestra più ampia. Si possono impostare
+CHROMIUM_PATH e TOUCH_SCREENSHOT come variabili di ambiente.
+Non è un test su un iPhone fisico/Safari iOS.
+
+NOVITÀ 4.1.3 (configurazione compatta e versamenti)
+--------------------------------------------------
+- Ogni portafoglio e l'intera sezione benchmark sono pannelli espandibili.
+  Dopo un backtest completato con successo, si richiudono automaticamente
+  senza modificare strumenti, pesi, flussi o risultati. Il titolo mostra
+  nome del portafoglio e quantità degli strumenti, oppure i benchmark attivi.
+  Riapri i pannelli per modificare la configurazione; le modifiche invalidano
+  il risultato precedente come prima. Una nuova esecuzione li richiude.
+- I benchmark effettivamente attivi precedono il catalogo. Il menu dei modelli
+  non preseleziona più un modello; dopo Aggiungi benchmark o un nuovo backtest
+  la selezione del catalogo viene azzerata. L'aggiunta rimane esplicita.
+- Slider sincronizzati con i campi di capitale iniziale, rata mensile e
+  versamento unico; anche nei budget indipendenti (quando il valore è
+  modificabile). Intervallo iniziale 0–50.000 EUR per capitale/PIC e
+  0–2.000 EUR per la rata. Il campo numerico resta modificabile al centesimo
+  fino al limite tecnico precedente (1.000 miliardi EUR). Se si digita
+  un importo più grande, l'intervallo dello slider si amplia; la digitazione
+  di un valore più basso ripristina un intervallo proporzionato.
+  Un testo non valido blocca il calcolo e non cambia l'ultimo valore valido.
+  In modalità Euro con budget indipendente, il valore derivato dalla somma
+  degli strumenti non viene duplicato in un cursore indipendente.
+- L'inserimento manuale del ticker si apre in un popover per evitare pannelli
+  espandibili annidati; scorciatoia ETF di esempio e ricerca libera invariate.
+- Da 4.1.2 basta sostituire app.py, commit e Reboot. Controlla intestazione
+  Versione 4.1.3, Motore 4.1.0; la configurazione JSON è invariata.
+
+NOVITÀ 4.1.2 (usabilità)
+------------------------
+- In Cerca uno strumento, seleziona un ETF di esempio: la quotazione
+  già catalogata è mostrata direttamente, senza chiamate di ricerca.
+  Inserisci peso/importo e premi Aggiungi al portafoglio o al benchmark.
+  Il controllo storico resta facoltativo; la verifica dello storico durante
+  il backtest resta obbligatoria. Per altri strumenti premi Cerca invece
+  per ISIN, nome o ticker.
+- Le cinque schede dei risultati hanno pulsanti ben delimitati; su schermi
+  fino a 700 px si dispongono su due colonne (una fino a 340 px).
+  Tutte le schede e i rispettivi dati/export sono invariati.
+- Da 4.1.1 basta sostituire app.py, effettuare un commit e il Reboot su Streamlit;
+  intestazione: Versione 4.1.2, Motore 4.1.0.
+
+HOTFIX 4.1.1 (da 4.1.0)
+------------------------
+Il motore finanziario non cambia: engine.py deve dichiarare VERSION = "4.1.0".
+L'interfaccia controlla la compatibilita dei moduli al caricamento e verifica
+le righe benchmark prima di salvare il backtest. Nessuna metrica viene inventata
+o sostituita da zero se mancante. Se i file 4.1.0 sono gia tutti presenti su
+GitHub, sostituisci solo app.py. Se non sei sicuro delle versioni dei moduli,
+ricarica tutti i file applicativi elencati sotto nello stesso commit.
+Riavvia Streamlit (Manage app > Reboot), aggiorna la pagina, controlla
+Versione 4.2.0 / Motore 4.1.0 ed esegui un nuovo backtest.
 
 AGGIORNAMENTO GITHUB (da 4.0.0 o precedenti)
 -----------------------------------------
@@ -17,6 +128,8 @@ in UN SOLO commit, sostituendo le versioni esistenti:
   benchmark_library.py
   benchmark_library.json
   requirements.txt
+  touch_charts.py          (NUOVO, indispensabile per Touch)
+  touch_chart_frontend/    (NUOVA cartella, indispensabile per Touch)
   .streamlit/config.toml  (tema scuro)
 
 Se non vedi .streamlit, su Mac premi Cmd + Shift + punto.
@@ -25,7 +138,7 @@ contenuto di theme_config.txt. Se esiste già con tema scuro, lascialo.
 README, CATALOGO_BENCHMARK.md e file test sono facoltativi per il deploy.
 Non caricare lo ZIP direttamente: estrai i file e carica i contenuti.
 Non serve un nuovo deploy. Attendi l'aggiornamento automatico oppure
-apri Manage app > Reboot. Controlla la scritta Versione 4.1.0.
+apri Manage app > Reboot. Controlla la scritta Versione 4.2.0 e Motore 4.1.0.
 Se non si aggiorna, verifica branch e app path nella dashboard Streamlit.
 Salva la configurazione JSON prima dell'aggiornamento per conservare i
 portafogli. I JSON configurazione v1 (3.0.0) e v2 (4.0.0) sono importabili.
@@ -262,8 +375,8 @@ TEST
 ----
 python3 -m pip install -r requirements.txt
 python3 -m pip install openpyxl
-python3 -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows
-45 test automatici (inclusi subtest per limiti numerici, testo, NaN, Inf,
+python3 -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows test_deployment test_usability test_mobile_controls test_touch_charts
+61 test automatici (inclusi subtest per limiti numerici, testo, NaN, Inf,
 decimali e import configurazione; Streamlit AppTest con dati sintetici).
 Controllo prezzi reali del catalogo 4.0.0 (invariato nella 4.1.0):
 33 strumenti scaricati e 26 benchmark simulati dal 2017 al 30/11/2026.

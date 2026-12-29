@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-APP_VERSION = "4.1.3"
+APP_VERSION = "4.2.0"
 EXPECTED_ENGINE_VERSION = "4.1.0"
 EXPECTED_CONFIG_SCHEMA = "portfolio_lab_config/v3"
 
@@ -47,6 +47,11 @@ try:
     from glossary import render_details
 except ImportError as exc:
     stop_incompatible(f"Importazione non riuscita ({exc.name or 'modulo o funzione mancante'}).")
+
+try:
+    import touch_charts
+except ImportError:
+    touch_charts=None
 
 st.markdown("""
 <style>
@@ -921,6 +926,15 @@ def render_plot(figure,name):
     figure.update_layout(uirevision=key,template="plotly_dark",paper_bgcolor="#0D1420",plot_bgcolor="#0D1420",font=dict(color="#E8EFF8"))
     st.plotly_chart(figure,use_container_width=True,key=key,theme=None)
 
+def render_time_plot(figure,name):
+    if chart_mode=="Touch" and touch_ready:
+        try:
+            touch_charts.show(figure,name,result_key("touch_"+name))
+            return
+        except (ValueError,OSError) as exc:
+            st.warning(f"Grafico Touch non disponibile: {exc} Visualizzo Plotly.")
+    render_plot(figure,name)
+
 def render_table(frame,name,**kwargs):
     st.dataframe(frame,use_container_width=True,key=result_key(name),**kwargs)
 results=run["results"]; benches=run["benchmarks"]; prices=run["prices"]
@@ -929,6 +943,14 @@ with st.container(key=result_key("results")):
     report=recap_many(results,benches,rf)
     st.divider()
     st.subheader("Risultati")
+    touch_ready=bool(touch_charts is not None and getattr(touch_charts,"SCHEMA",None)=="portfolio_lab_touch/v1" and touch_charts.available())
+    if touch_ready:
+        chart_mode=st.radio("Grafici temporali",["Touch","Plotly classico"],horizontal=True,
+                            key="time_chart_mode",
+                            help="Touch: trascina, pizzica e usa Tutto per ripristinare il periodo. Plotly classico mantiene il layout precedente.")
+    else:
+        chart_mode="Plotly classico"
+        st.warning("Componente Touch non disponibile. Carica touch_charts.py e l'intera cartella touch_chart_frontend su GitHub; i risultati restano consultabili con Plotly.")
     st.caption(f"Periodo effettivo comune: {prices.index[0]:%d/%m/%Y} – {prices.index[-1]:%d/%m/%Y} · {len(prices)-1} rendimenti mensili · {params['price_source']}")
     for warning in warnings: st.warning(warning)
     if len(results)>1:
@@ -1006,13 +1028,13 @@ with st.container(key=result_key("results")):
             f.add_scatter(x=r.path.index,y=r.path.contributed,mode="lines",
                           name="Capitale versato" if len(groups)==1 else f"Versato · {n}",
                           line=dict(color="#999999" if len(groups)==1 else color,dash="dot"))
-        render_plot(f,"capital_pac")
+        render_time_plot(f,"capital_pac")
         st.markdown("#### Indice TWR (base 100)")
-        render_plot(chart(results,"index","Indice",benchmarks=benches),"twr_index")
+        render_time_plot(chart(results,"index","Indice",benchmarks=benches),"twr_index")
         st.markdown("#### Drawdown (chiusure mensili)")
-        render_plot(chart(results,"drawdown","%",100,benches,True),"drawdown")
+        render_time_plot(chart(results,"drawdown","%",100,benches,True),"drawdown")
         st.markdown("#### Rendimenti mensili")
-        render_plot(chart(results,"twr","%",100,benches,True),"monthly_returns")
+        render_time_plot(chart(results,"twr","%",100,benches,True),"monthly_returns")
         st.markdown("#### Rendimento / volatilità")
         fig=go.Figure()
         for i,(n,r) in enumerate(results.items()):
@@ -1070,7 +1092,7 @@ with st.container(key=result_key("results")):
         render_table(pd.DataFrame(tables),"rolling_table",hide_index=True)
         if fig.data:
             fig.update_layout(height=370,yaxis_title="CAGR finestra (%)",legend=dict(orientation="h",y=-.2),hovermode="x unified")
-            render_plot(fig,f"rolling_{h}")
+            render_time_plot(fig,f"rolling_{h}")
         else: st.info("Periodo insufficiente per questa finestra.")
         st.caption("Finestre sovrapposte: frequenze storiche, non probabilità future.")
         st.markdown("#### Rendimenti per anno")

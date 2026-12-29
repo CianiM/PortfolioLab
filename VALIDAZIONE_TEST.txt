@@ -27,3 +27,97 @@ Test di simulazione
 Nota: test locali, non test del deploy effettivo su Streamlit Community Cloud o di iPhone. Non è stato riscaricato l'intero storico reale nella 4.1.0.
 
 Esito finale sulla versione consegnata: 45 test, nessun errore o fallimento (30,901 s).
+
+PORTFOLIO LAB 4.1.1 — hotfix
+----------------------------
+Riproduzione: app.py 4.1.0 con engine.py del pacchetto 4.0.0 (VERSION 2.0.0).
+Streamlit AppTest riproduce esattamente KeyError: 'same_cashflows' alla riga 739.
+Ripetendo con app.py 4.1.1 e il vecchio engine.py, nessuna eccezione UI:
+messaggio controllato con versione caricata e attesa, nessun risultato precedente.
+Test aggiunti: versioni engine/config incompatibili, risposta benchmark incompleta
+e recupero dopo ripristino, Buffett 90/10 e assenza di benchmark. Controllati
+anche export e identità delta capitale = delta versato + delta guadagno.
+Comando:
+python -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows test_deployment
+Esito: 49 test, nessun errore o fallimento (32.932 s).
+Formule e moduli finanziari identici alla 4.1.0; solo app.py, test e documenti modificati.
+I test sono locali con dati sintetici; il deploy effettivo del cliente non è verificato.
+
+PORTFOLIO LAB 4.1.2 — usabilità
+-------------------------------
+- Selezione diretta di ETF del catalogo, senza discover() o caricamento storico.
+  Peso residuo, cambio ETF, identificativo ISIN, validazione numerica, inserimento
+  in EUR e portafogli benchmark personalizzati.
+- Dopo il cambio di percorso catalogo/ricerca libera, il candidato precedente
+  viene eliminato; la nuova ricerca e la conferma della quotazione rimangono.
+- Duplicati per ISIN bloccati, normale validazione e verifica prezzi conservate.
+- Cinque schede dei risultati presenti, grafici e export JSON funzionanti.
+- CSS delle schede adattivo: griglia, selezione evidente, focus, etichette a
+  capo, due colonne sotto 700 px e una colonna sotto 340 px.
+- La suite precedente (49 test) è stata mantenuta, 4 nuovi test di usabilità.
+Comando:
+python -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows test_deployment test_usability
+Esito: 53 test, nessun errore o fallimento (42.854 s; prima del ritocco CSS finale).
+I 4 nuovi test di usabilità sono stati ripetuti dopo il ritocco CSS finale: tutti OK (5.521 s).
+Verifica del rendering: controllato il DOM previsto dai componenti Streamlit
+installati; il tentativo di test visivo Chromium non è eseguibile nell'ambiente
+locale (binario browser mancante). Non verificato in un iPhone fisico né sul deploy.
+
+PORTFOLIO LAB 4.1.3 — configurazione compatta e slider
+-----------------------------------------------------
+4 nuovi test di regressione:
+- Prima del backtest i pannelli portafoglio e benchmark sono aperti; dopo
+  successo sono dichiarati chiusi e viene rigenerata l'identità delle sezioni.
+  Verificati nome del benchmark attivo Buffett 90/10, selettore vuoto,
+  anteprima di un altro modello senza attivazione, mantenimento del run a
+  seguito di export, modifica pesi che invalida risultato/export e nuovo test.
+- Fallimento di caricamento dello storico: avviso specifico, nessun risultato,
+  nessuna chiusura automatica dei pannelli.
+- Slider comuni: minimo, massimo iniziale, valori al centesimo, ampliamento
+  intervallo digitando importi più grandi, massimo tecnico, input sotto/oltre
+  limite, lettere e NaN, recupero mediante slider. Verificata sincronizzazione
+  bidirezionale e invalidazione di risultati/JSON.
+- Slider indipendenti di portafoglio e benchmark, PAC -> PIC -> PAC,
+  conservazione capitale iniziale, composizione Euro con importo derivato
+  dalla somma degli strumenti. Nessun campo duplicato per il valore derivato.
+Comando:
+python -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows test_deployment test_usability test_mobile_controls
+Esito finale sulla versione consegnata: 57 test, tutti superati (54.826 s).
+Metodo: Streamlit AppTest e serie sintetiche; il comportamento effettivo
+d'apertura/chiusura nel browser e l'ergonomia iPhone non sono stati verificati
+su un dispositivo reale. Il binario Chromium locale non è disponibile.
+Motore 4.1.0, schema configurazione, feed dati e formule invariati.
+
+PORTFOLIO LAB 4.2.0 — grafici touch
+-----------------------------------
+Motore 4.1.0 invariato. Renderer locale Lightweight Charts 5.2.0.
+4 nuovi test di regressione Python/Synthetic Streamlit AppTest:
+- Conservazione esatta date, valori, unità e ordine delle serie; NaN/Inf
+  trasformati in whitespace, mai in zero; validazione tipo/date.
+- Valori del capitale, versamenti, benchmark, indice TWR, drawdown,
+  rendimenti mensili/rolling confrontati punto per punto con il motore.
+- Identità stessa analisi mantenuta dopo export. Cambio portafogli:
+  risultati invalidati, nuovo ID e nessuna serie del backtest precedente.
+- Interfaccia Plotly classico selezionabile, asset mancanti gestiti senza
+  errore. Versamenti distinti per PIC/PAC visualizzati correttamente.
+Comando:
+python -m unittest -v test_catalog test_engine test_state test_ui test_benchmarks test_cashflows test_deployment test_usability test_mobile_controls test_touch_charts
+Esito finale sulla versione consegnata: 61 test, tutti superati (66.956 s).
+
+Verifica browser effettiva: Streamlit locale + prezzi sintetici + Chromium
+headless, viewport 390x844 con touch/CDP e successiva finestra 1280x920.
+Test eseguito più volte, incluso l'overlay della versione finale:
+- Intervallo 1A/Tutto, pinch out e pinch in (variazione misurata delle date),
+  pan orizzontale (spostamento effettivo delle date), long press (data e valori
+  aggiornati; 5 serie nell'overlay), scorrimento verticale del documento
+  senza modificare il periodo in vista.
+- Alternanza visibilità singola serie, Espandi/Riduci, Ripristina/Tutto;
+  accesso a Robustezza, controllo overflow mobile/desktop, cambio Plotly
+  classico con rimozione dei componenti Touch. Nessun errore JavaScript.
+Esempio test sintetico: 31/01/2017–30/11/2026 -> pinch
+31/10/2021–31/03/2023 -> pan 31/05/2021–31/10/2022 ->
+pinch inverso 30/11/2020–28/02/2023. Scroll verticale: range invariato.
+Riproduzione opzionale: verify_touch_browser.py (non per deploy).
+WebKit è stato scaricato ma il runtime locale non dispone delle librerie
+GTK4/Graphene necessarie. Non è stato eseguito un test Safari/iOS reale;
+la verifica sul dispositivo dell'utente resta necessaria.

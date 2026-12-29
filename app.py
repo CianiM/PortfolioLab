@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-APP_VERSION = "4.1.1"
+APP_VERSION = "4.1.2"
 EXPECTED_ENGINE_VERSION = "4.1.0"
 EXPECTED_CONFIG_SCHEMA = "portfolio_lab_config/v3"
 
@@ -52,6 +52,73 @@ st.markdown("""
 .block-container {max-width: 1240px; padding-top: 2rem; padding-bottom: 4rem;}
 [data-testid="stMetric"] {border:1px solid rgba(128,128,128,.25); border-radius:12px; padding: 14px;}
 [data-testid="stMetricLabel"] {font-size:.88rem;}
+
+/* All five result destinations remain visible, without horizontal scrolling.
+   Native Streamlit tabs retain keyboard navigation and selection semantics. */
+.st-key-result_navigation [role="tablist"] {
+    display:grid !important;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+    gap:.5rem;
+    width:100%;
+    overflow:visible !important;
+    padding:.25rem .125rem .5rem;
+    align-items:stretch;
+    box-sizing:border-box;
+}
+.st-key-result_navigation [role="tab"] {
+    min-width:0 !important;
+    width:100%;
+    box-sizing:border-box;
+    min-height:48px;
+    height:auto !important;
+    padding:.55rem .65rem !important;
+    border:1px solid #485568 !important;
+    border-radius:.6rem;
+    background:#182333;
+    color:#e4ebf6 !important;
+    white-space:normal !important;
+    text-align:center;
+    justify-content:center;
+}
+.st-key-result_navigation [role="tab"] [data-testid="stMarkdownContainer"] {
+    min-width:0;
+    max-width:100%;
+}
+.st-key-result_navigation [role="tab"] p {
+    white-space:normal !important;
+    overflow-wrap:anywhere;
+    line-height:1.28;
+    margin:0;
+    font-weight:600;
+}
+.st-key-result_navigation [role="tab"][aria-selected="true"] {
+    background:#16435a;
+    border:2px solid #38bdf8 !important;
+    color:#fff !important;
+}
+.st-key-result_navigation [role="tab"]:focus-visible {
+    outline:2px solid #f6bd60;
+    outline-offset:2px;
+}
+.st-key-result_navigation [role="tablist"]::after,
+.st-key-result_navigation .react-aria-SelectionIndicator,
+.st-key-result_navigation [data-baseweb="tab-highlight"],
+.st-key-result_navigation [data-baseweb="tab-border"] {
+    display:none !important;
+}
+@media (max-width: 700px) {
+    .st-key-result_navigation [role="tablist"] {
+        grid-template-columns:repeat(2,minmax(0,1fr));
+    }
+    .st-key-result_navigation [role="tab"]:nth-child(5) {
+        grid-column:1 / -1;
+    }
+}
+@media (max-width: 340px) {
+    .st-key-result_navigation [role="tablist"] {
+        grid-template-columns:minmax(0,1fr);
+    }
+}
 </style>
 """,unsafe_allow_html=True)
 
@@ -402,57 +469,99 @@ def render_search(target,slot,is_benchmark=False):
     epoch=ss.search_epoch
     with st.container(border=True):
         st.markdown("**Cerca uno strumento**")
-        st.caption("ISIN, nome, ticker o URL della scheda justETF. Scegli poi la quotazione per lo storico.")
-        st.link_button("Catalogo justETF",JUSTETF_SCREENER)
         starters={r["isin"]:r for r in starter_rows()}
-        picked=st.selectbox("ETF di esempio",[""]+list(starters),
-                            format_func=lambda i:starters[i]["name"] if i else "Seleziona o cerca qui sotto",key=f"starter_{epoch}")
-        def copy_isin(): ss[f"query_{epoch}"]=ss[f"starter_{epoch}"]
-        st.button("Usa ISIN dell'esempio",disabled=not picked,key=f"copy_{epoch}",on_click=copy_isin)
-        query=st.text_input("ISIN, nome, ticker o URL justETF",placeholder="Es. IE00B4L5Y983, AAPL o MSCI World",key=f"query_{epoch}",max_chars=300)
-        if st.button("Cerca strumento",disabled=not query.strip(),type="primary",key=f"search_{epoch}"):
+        starter_key=f"starter_{epoch}"
+        query_key=f"query_{epoch}"
+
+        def select_starter():
+            picked=ss[starter_key]
+            ss[query_key]=""
             ss.pop("search_hit",None)
-            try:
-                with st.spinner("Ricerca delle quotazioni..."):
-                    candidates,notes,isin=lookup(query.strip())
-                    # The verified static catalog supplements live discovery.
-                    mode,q=parse_query(query.strip())
-                    local=[r for r in INSTRUMENTS.values() if (r["isin"]==q if mode=="isin" else all(term in f"{r['name']} {r['ticker']} {r['isin']}".casefold() for term in q.casefold().split()))]
-                    merged={r["ticker"]:r for r in candidates}
-                    for r in local:
-                        older=merged.get(r["ticker"])
-                        if older and older.get("isin") and older["isin"]!=r["isin"]:
-                            notes.append(f"{r['ticker']}: conflitto tra catalogo locale e ricerca esterna. Verifica prima di utilizzare la quotazione.")
-                            merged[r["ticker"]]={**r,"confirmed":False,"identity_status":"Conflitto tra fonti: conferma necessaria"}
-                        else:
-                            merged[r["ticker"]]=r
-                    candidates=list(merged.values())
-                ss.search_hit={"query":query.strip(),"items":candidates,"notes":notes,"isin":isin,"id":uuid4().hex}
-            except Exception as exc: st.error(f"Ricerca non completata: {exc}")
+            ss.pop("listing_check",None)
+            if picked:
+                # A starter is already an identified ISIN/listing. Reuse
+                # the ordinary candidate/validation/add path, without I/O.
+                ss.search_hit={"query":"","items":[dict(starters[picked])],"notes":[],
+                               "isin":picked,"id":uuid4().hex,"origin":"catalogo"}
+
+        def change_query():
+            # Typing a new query must not leave the previous ETF addable.
+            ss[starter_key]=""
+            ss.pop("search_hit",None)
+            ss.pop("listing_check",None)
+
+        picked=st.selectbox("ETF di esempio",[""]+list(starters),
+                            format_func=lambda i:f"{starters[i]['ticker']} · {starters[i]['name']}" if i else "Scegli un ETF già catalogato",
+                            key=starter_key,on_change=select_starter)
+        if picked:
+            st.caption("Quotazione già catalogata: scegli il peso o l'importo e aggiungila direttamente.")
+            def back_to_search():
+                ss[starter_key]=""
+                ss[query_key]=""
+                ss.pop("search_hit",None)
+                ss.pop("listing_check",None)
+            st.button("Cerca invece per ISIN, nome o ticker",key=f"other_{epoch}",on_click=back_to_search)
+            query=""
+            # Upgrade an already open search dialog, or restore a missing hit,
+            # without accidentally reusing another selection's result.
+            hit=ss.get("search_hit")
+            if not hit or hit.get("origin")!="catalogo" or hit.get("isin")!=picked:
+                ss.search_hit={"query":"","items":[dict(starters[picked])],"notes":[],
+                               "isin":picked,"id":uuid4().hex,"origin":"catalogo"}
+        else:
+            st.caption("Per altri strumenti o quotazioni, cerca per ISIN, nome, ticker o URL justETF.")
+            query=st.text_input("ISIN, nome, ticker o URL justETF",placeholder="Es. IE00B4L5Y983, AAPL o MSCI World",
+                                key=query_key,max_chars=300,on_change=change_query)
+            st.link_button("Catalogo justETF",JUSTETF_SCREENER)
+            if st.button("Cerca strumento",disabled=not query.strip(),type="primary",key=f"search_{epoch}"):
+                ss.pop("search_hit",None)
+                try:
+                    with st.spinner("Ricerca delle quotazioni..."):
+                        candidates,notes,isin=lookup(query.strip())
+                        # The verified static catalog supplements live discovery.
+                        mode,q=parse_query(query.strip())
+                        local=[r for r in INSTRUMENTS.values() if (r["isin"]==q if mode=="isin" else all(term in f"{r['name']} {r['ticker']} {r['isin']}".casefold() for term in q.casefold().split()))]
+                        merged={r["ticker"]:r for r in candidates}
+                        for r in local:
+                            older=merged.get(r["ticker"])
+                            if older and older.get("isin") and older["isin"]!=r["isin"]:
+                                notes.append(f"{r['ticker']}: conflitto tra catalogo locale e ricerca esterna. Verifica prima di utilizzare la quotazione.")
+                                merged[r["ticker"]]={**r,"confirmed":False,"identity_status":"Conflitto tra fonti: conferma necessaria"}
+                            else:
+                                merged[r["ticker"]]=r
+                        candidates=list(merged.values())
+                    ss.search_hit={"query":query.strip(),"items":candidates,"notes":notes,"isin":isin,"id":uuid4().hex}
+                except Exception as exc: st.error(f"Ricerca non completata: {exc}")
         hit=ss.get("search_hit")
         if hit and hit["query"]!=query.strip(): hit=None
-        with st.expander("Inserimento manuale del ticker",expanded=False):
-            st.caption("Usa solo ticker della quotazione desiderata. L'identità inserita manualmente non è verificata dal provider.")
-            manual_isin=st.text_input("ISIN (facoltativo)",value=hit["isin"] if hit else "",key=f"manual_isin_{epoch}_{hit['id'] if hit else 'new'}",max_chars=12)
-            mt=st.text_input("Ticker Yahoo",key=f"manual_ticker_{epoch}",placeholder="SWDA.MI o AAPL")
-            kinds=["ETP","STOCK"]+(["INDEX"] if is_benchmark else [])
-            kind=st.selectbox("Tipo",kinds,format_func=lambda x:{"ETP":"ETF / ETC / ETN","STOCK":"Azione","INDEX":"Indice (solo benchmark)"}[x],key=f"manual_kind_{epoch}")
-            if st.button("Aggiungi candidato manuale",disabled=not mt.strip(),key=f"manual_add_{epoch}"):
-                try:
-                    candidate=manual_listing(manual_isin,mt,kind)
-                    if hit is None: hit={"query":query.strip(),"items":[],"notes":[],"isin":manual_isin.strip().upper(),"id":uuid4().hex}
-                    if candidate["ticker"] not in [r["ticker"] for r in hit["items"]]:
-                        hit["items"].append(candidate)
-                    ss.search_hit=hit
-                    st.rerun()
-                except ValueError as exc: st.error(str(exc))
+        if not (hit and hit.get("origin")=="catalogo"):
+            with st.expander("Inserimento manuale del ticker",expanded=False):
+                st.caption("Usa solo ticker della quotazione desiderata. L'identità inserita manualmente non è verificata dal provider.")
+                manual_isin=st.text_input("ISIN (facoltativo)",value=hit["isin"] if hit else "",key=f"manual_isin_{epoch}_{hit['id'] if hit else 'new'}",max_chars=12)
+                mt=st.text_input("Ticker Yahoo",key=f"manual_ticker_{epoch}",placeholder="SWDA.MI o AAPL")
+                kinds=["ETP","STOCK"]+(["INDEX"] if is_benchmark else [])
+                kind=st.selectbox("Tipo",kinds,format_func=lambda x:{"ETP":"ETF / ETC / ETN","STOCK":"Azione","INDEX":"Indice (solo benchmark)"}[x],key=f"manual_kind_{epoch}")
+                if st.button("Aggiungi candidato manuale",disabled=not mt.strip(),key=f"manual_add_{epoch}"):
+                    try:
+                        candidate=manual_listing(manual_isin,mt,kind)
+                        if hit is None: hit={"query":query.strip(),"items":[],"notes":[],"isin":manual_isin.strip().upper(),"id":uuid4().hex}
+                        if candidate["ticker"] not in [r["ticker"] for r in hit["items"]]:
+                            hit["items"].append(candidate)
+                        ss.search_hit=hit
+                        st.rerun()
+                    except ValueError as exc: st.error(str(exc))
         if not hit: return
         for note in hit["notes"]: st.warning(note)
         candidates=[r for r in hit["items"] if item_kind(r) in ({"ETP","STOCK","INDEX"} if is_benchmark else {"ETP","STOCK"})]
         if not candidates:
             st.info("Nessuna quotazione supportata trovata. Verifica l'ISIN o inserisci manualmente il ticker. Le obbligazioni singole non sono supportate.")
             return
-        chosen=st.selectbox("Seleziona quotazione",candidates,format_func=candidate_label,key=f"listing_{hit['id']}")
+        if hit.get("origin")=="catalogo":
+            chosen=candidates[0]
+            st.markdown(f"**{chosen['name']}**")
+            st.caption(" · ".join([chosen["ticker"],chosen["isin"],chosen["exchange"],chosen["currency"]]))
+        else:
+            chosen=st.selectbox("Seleziona quotazione",candidates,format_func=candidate_label,key=f"listing_{hit['id']}")
         st.caption(f"{chosen.get('identity_source','')} · {chosen.get('identity_status','')}")
         if chosen.get("justetf_url"): st.link_button("Apri scheda justETF",chosen["justetf_url"])
         checked_key=(hit["id"],chosen["ticker"],str(start),str(end))
@@ -752,7 +861,8 @@ with st.container(key=result_key("results")):
         ca,cb,cc=st.columns(3)
         ca.metric("Capitale finale",fmt(m["final_value"],"euro")); cb.metric("CAGR TWR",fmt(m["cagr"]))
         cc.metric("Drawdown mensile",fmt(m["max_drawdown"]))
-    tabs=st.tabs(["Sintesi","Rendimenti e rischio","Diversificazione","Robustezza","Dati ed export"])
+    with st.container(key="result_navigation"):
+        tabs=st.tabs(["Sintesi","Rendimenti e rischio","Diversificazione","Robustezza","Dati ed export"])
     with tabs[0]:
         st.markdown("#### Recap automatico")
         st.caption("Regole quantitative, non AI. Nessuna inferenza su partecipazioni o fattori in assenza dei relativi dati.")

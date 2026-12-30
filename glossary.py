@@ -3,7 +3,7 @@ import streamlit as st
 
 DETAILS = {
 "Sintesi": [
-("Capitale finale, versato e guadagno", "Il capitale finale è il valore di mercato alla fine del periodo. Versato = capitale iniziale + somma rate. Guadagno = finale − versato. Un guadagno negativo indica una perdita in euro; con importi o date diversi non si confronta equamente la performance.", None),
+("Capitale finale, versato e guadagno", "Il capitale finale è il valore di mercato alla fine del periodo. Versato = capitale iniziale + somma rate. Guadagno = finale − versato. Un guadagno negativo indica una perdita in euro; con importi o date diversi non si confronta equamente la performance. In Sintesi, il guadagno percentuale sul versato è guadagno / totale versato: non è il TWR né un rendimento annualizzato.", None),
 ("TWR (Time-Weighted Return)", "Misura il rendimento composto neutralizzando l'impatto contabile dei versamenti. Ogni mese si confronta il valore prima della nuova rata con il valore post-rata del mese precedente. Il TWR può comunque differire tra PAC e PIC della stessa composizione se la deriva dei pesi e gli acquisti cambiano l'esposizione.", r"r_t=\frac{V_t-C_t}{V_{t-1}}-1,\qquad TWR=\prod_{t=1}^{n}(1+r_t)-1"),
 ("CAGR TWR", "Crescita annualizzata equivalente dell'indice TWR su n rendimenti mensili. Positivo indica crescita composta; negativo contrazione. Non è il rendimento futuro atteso né la media aritmetica annuale.", r"CAGR=(1+TWR)^{12/n}-1"),
 ("XIRR (rendimento monetario)", "Tasso annuo che azzera il valore attuale netto dei flussi alle date effettive, assumendo liquidazione finale teorica. Considera importi e tempi, con anno di 365 giorni. Per il PIC è la crescita annualizzata sulla durata effettiva; può differire leggermente dal CAGR mensile.", r"\sum_i\frac{F_i}{(1+x)^{(d_i-d_0)/365}}=0"),
@@ -48,8 +48,8 @@ DETAILS = {
 ],
 }
 
-def render_details(section):
-    with st.expander(f"Dettagli e metodologia · {section}"):
+def render_details(section,label=None):
+    with st.expander(f"Dettagli e metodologia · {label or section}"):
         for title,description,formula in DETAILS[section]:
             st.markdown("**"+title+"**")
             st.write(description)

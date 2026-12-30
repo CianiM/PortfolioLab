@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-APP_VERSION = "4.2.2"
+APP_VERSION = "4.2.3"
 EXPECTED_ENGINE_VERSION = "4.1.0"
 EXPECTED_CONFIG_SCHEMA = "portfolio_lab_config/v3"
 
@@ -126,6 +126,25 @@ st.markdown("""
         grid-template-columns:minmax(0,1fr);
     }
 }
+
+/* Summary is deliberately independent of Streamlit's column breakpoints. */
+.lab-summary-grid {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.65rem;}
+.lab-summary-box {border:1px solid #485568;border-radius:.75rem;min-width:0;padding:1rem;background:#162233;color:#E8EFF8;}
+.lab-summary-name {font-size:.875rem;line-height:1.35;color:#C0CBD9;font-weight:600;}
+.lab-summary-value {font-size:clamp(1.05rem,2.1vw,1.65rem);font-weight:650;line-height:1.3;margin-top:.4rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.lab-summary-pct {font-size:.9rem;font-weight:600;margin-top:.35rem;overflow-wrap:anywhere;}
+.lab-summary-positive {background:#14362A;border-color:#487B61;}
+.lab-summary-positive .lab-summary-value,.lab-summary-positive .lab-summary-pct {color:#BDEBC9;}
+.lab-summary-negative {background:#3B2028;border-color:#92545D;}
+.lab-summary-negative .lab-summary-value,.lab-summary-negative .lab-summary-pct {color:#F5B7BE;}
+.lab-summary-bar {height:13px;border-radius:20px;overflow:hidden;display:flex;background:#53677F;margin-top:.8rem;}
+.lab-summary-bar span {display:block;height:100%;flex-shrink:0;}
+.lab-summary-bar-base {background:#7186A2;}
+.lab-summary-bar-positive {background:#49D6A4;}
+.lab-summary-bar-negative {background:#E9949F;}
+.lab-summary-bar-legend {display:flex;justify-content:space-between;gap:.45rem;flex-wrap:wrap;font-size:.78rem;color:#AEBCCC;margin-top:.2rem;}
+@media (max-width:700px) { .lab-summary-grid {grid-template-columns:repeat(2,minmax(0,1fr));} .lab-summary-box:last-child {grid-column:1/-1;} .lab-summary-box {padding:.8rem;} .lab-summary-value {font-size:1.15rem;} }
+@media (max-width:340px) { .lab-summary-grid {grid-template-columns:minmax(0,1fr);} }
 </style>
 """,unsafe_allow_html=True)
 
@@ -144,6 +163,33 @@ def fmt(v,kind="pct"):
     if kind=="pp": return f"{v*100:.2f} pp".replace(".",",")
     if kind=="int": return str(int(v))
     return f"{v:.2f}".replace(".",",")
+
+def render_summary_cards(metrics):
+    invested=float(metrics["contributed"])
+    final=float(metrics["final_value"])
+    profit=float(metrics["profit"])
+    ratio=profit/invested if np.isfinite(invested) and invested>0 else np.nan
+    def signed(value,kind):
+        if not np.isfinite(value): return "n/d"
+        if round(value*(100 if kind=="pct" else 1),2)==0: return fmt(0,kind)
+        return ("+" if value>0 else "−" if value<0 else "")+fmt(abs(value),kind)
+    outcome="positive" if round(profit,2)>0 else "negative" if round(profit,2)<0 else "neutral"
+    cards=(f'<div class="lab-summary-grid">'
+           f'<div class="lab-summary-box"><div class="lab-summary-name">Capitale investito</div><div class="lab-summary-value">{fmt(invested,"euro")}</div></div>'
+           f'<div class="lab-summary-box"><div class="lab-summary-name">Capitale finale</div><div class="lab-summary-value">{fmt(final,"euro")}</div></div>'
+           f'<div class="lab-summary-box lab-summary-{outcome}"><div class="lab-summary-name">Guadagno / Perdita</div><div class="lab-summary-value">{signed(profit,"euro")}</div><div class="lab-summary-pct">{signed(ratio,"pct")} sul capitale investito</div></div></div>')
+    if np.isfinite(invested) and np.isfinite(final) and invested>0 and final>=0:
+        # In a gain scenario the bar sums to final capital; in a loss
+        # scenario it sums to contributions, with the lost part in red.
+        base=min(invested,final); total=max(invested,final)
+        width=min(100.,max(0.,100.*(base/total)))
+        labels=("Capitale investito","Guadagno") if outcome!="negative" else ("Capitale residuo","Perdita")
+        cards+=(f'<div class="lab-summary-bar" aria-hidden="true"><span class="lab-summary-bar-base" style="width:{width:.6f}%"></span>'
+                f'<span class="lab-summary-bar-{outcome}" style="width:{100.-width:.6f}%"></span></div>'
+                f'<div class="lab-summary-bar-legend"><span>{labels[0]}</span><span>{labels[1]}</span></div>')
+    st.markdown(cards,unsafe_allow_html=True)
+    st.caption("Capitale investito = totale versato. La percentuale è il guadagno/perdita sul versato; non è il TWR né un rendimento annualizzato.")
+
 
 METRICS = {
     "final_value":("Capitale finale","euro"),"contributed":("Versato","euro"),"profit":("Guadagno","euro"),
@@ -268,6 +314,7 @@ if "money_slider_revisions" not in ss: ss.money_slider_revisions={}
 if "money_slider_ranges" not in ss: ss.money_slider_ranges={}
 if "money_text_revisions" not in ss: ss.money_text_revisions={}
 if "funding_revisions" not in ss: ss.funding_revisions={}
+if "mode_editor_errors" not in ss: ss.mode_editor_errors={}
 INITIAL_SLIDER_MAX=50_000.
 PAYMENT_SLIDER_MAX=2_000.
 EXPANDER_HAS_KEY="key" in inspect.signature(st.expander).parameters
@@ -368,14 +415,28 @@ def cash_editor(slot,preset=False,benchmark=False):
 
 def mode_editor(slot):
     sid=slot["id"]
-    picked=st.radio("Composizione per",ALLOCATION_MODES,index=ALLOCATION_MODES.index(slot_mode(slot)),
-                    key=f"allocation_{sid}_{rev}",horizontal=True)
-    if picked!=slot_mode(slot):
+    key=f"allocation_{sid}_{rev}"
+    def choose():
+        picked=ss[key]
+        # Single-select segmented controls can be deselected; keep the
+        # canonical allocation mode rather than constructing an empty mode.
+        if picked not in ALLOCATION_MODES or picked==slot_mode(slot):
+            ss[key]=slot_mode(slot)
+            return
         try:
             switch_mode(slot,picked,settings)
+        except ValueError as exc:
+            ss[key]=slot_mode(slot)
+            ss.mode_editor_errors[sid]=str(exc)
+        else:
+            ss.mode_editor_errors.pop(sid,None)
             clear_inputs(slot)
-            structural_change()
-        except ValueError as exc: st.warning(f"Impossibile cambiare modalità: {exc}. Correggi gli importi oppure seleziona la modalità precedente.")
+            structural_change(rerun=False)
+    st.segmented_control("Composizione",ALLOCATION_MODES,default=slot_mode(slot),selection_mode="single",
+                         format_func=lambda mode:"%" if mode=="Percentuale" else "€",key=key,on_change=choose,
+                         help="%: pesi percentuali. €: importi in euro per rata PAC o versamento PIC.")
+    if sid in ss.mode_editor_errors:
+        st.warning(f"Impossibile cambiare modalità: {ss.mode_editor_errors.pop(sid)}. Correggi gli importi e riprova.")
     if slot_mode(slot)=="Euro":
         f=terms(slot,settings,False)
         st.caption("Importi per il versamento unico (PIC)." if f["strategy"]=="PIC" else "Importi per ogni rata mensile (PAC). Il capitale iniziale segue gli stessi pesi.")
@@ -438,12 +499,12 @@ def equalize_allocation(slot):
     clear_inputs(slot)
 
 
-def structural_change():
+def structural_change(rerun=True):
     ss.lab_revision+=1
     ss.search_target=None
     ss.pop("search_hit",None)
     ss.pop("listing_check",None)
-    st.rerun()
+    if rerun: st.rerun()
 
 def set_count():
     workspace["count"]=ss[f"count_{rev}"]
@@ -999,27 +1060,25 @@ with st.container(key=result_key("results")):
         st.warning("Componente Touch non disponibile. Carica touch_charts.py e l'intera cartella touch_chart_frontend su GitHub; i risultati restano consultabili con Plotly.")
     st.caption(f"Periodo effettivo comune: {prices.index[0]:%d/%m/%Y} – {prices.index[-1]:%d/%m/%Y} · {len(prices)-1} rendimenti mensili · {params['price_source']}")
     for warning in warnings: st.warning(warning)
-    if len(results)>1:
-        best=max(results,key=lambda n:results[n].metrics["final_value"])
-        low=min(results,key=lambda n:results[n].metrics["volatility"])
-        ca,cb,cc=st.columns(3)
-        if len({r.metrics["contributed"] for r in results.values()})==1:
-            ca.metric("Capitale versato per portafoglio",fmt(next(iter(results.values())).metrics["contributed"],"euro"))
-        else: ca.metric("Versamenti", "Differenti")
-        if len({tuple(r.path.deposit) for r in results.values()})==1:
-            cb.metric("Valore finale maggiore",fmt(results[best].metrics["final_value"],"euro")); cb.caption(best)
-        else:
-            best_cagr=max(results,key=lambda n:results[n].metrics["cagr"])
-            cb.metric("CAGR TWR maggiore",fmt(results[best_cagr].metrics["cagr"])); cb.caption(best_cagr)
-        cc.metric("Volatilità minore",fmt(results[low].metrics["volatility"])); cc.caption(low)
-    else:
-        m=next(iter(results.values())).metrics
-        ca,cb,cc=st.columns(3)
-        ca.metric("Capitale finale",fmt(m["final_value"],"euro")); cb.metric("CAGR TWR",fmt(m["cagr"]))
-        cc.metric("Drawdown mensile",fmt(m["max_drawdown"]))
     with st.container(key="result_navigation"):
-        tabs=st.tabs(["Sintesi","Rendimenti e rischio","Diversificazione","Robustezza","Dati ed export"])
+        tabs=st.tabs(["Sintesi","Analisi dettagliata","Diversificazione","Robustezza","Dati ed export"])
     with tabs[0]:
+        summary_series={**results,**{f"Benchmark · {n}":r for n,r in benches.items()}}
+        summary_name=st.selectbox("Serie da riepilogare",list(summary_series),key=result_key("summary_selection")) if len(summary_series)>1 else next(iter(summary_series))
+        render_summary_cards(summary_series[summary_name].metrics)
+        st.markdown("#### Evoluzione del capitale PAC / PIC")
+        f=chart(results,"value","EUR",benchmarks=benches)
+        # Group identical contribution paths. Every unequal schedule has its own dotted line.
+        groups={}
+        for i,(n,r) in enumerate(list(results.items())+[(f"Benchmark · {bn}",br) for bn,br in benches.items()]):
+            key=tuple(r.path.contributed)
+            if key not in groups: groups[key]=[n,r,i]
+        for n,r,i in groups.values():
+            color=COLORS[i] if i<len(results) else BENCH_COLORS[i-len(results)]
+            f.add_scatter(x=r.path.index,y=r.path.contributed,mode="lines",
+                          name="Capitale versato" if len(groups)==1 else f"Versato · {n}",
+                          line=dict(color="#999999" if len(groups)==1 else color,dash="dot"))
+        render_time_plot(f,"capital_pac")
         st.markdown("#### Recap automatico")
         st.caption("Regole quantitative, non AI. Nessuna inferenza su partecipazioni o fattori in assenza dei relativi dati.")
         st.info(report["conclusion"])
@@ -1050,6 +1109,7 @@ with st.container(key=result_key("results")):
         for col in ("Capitale iniziale","Rata mensile","Totale versato","Guadagno"):
             flow_display[col]=flow_numeric[col].map(lambda v:fmt(v,"euro"))
         render_table(ranked_table(flow_display,flow_numeric,{"Guadagno":"max"} if comparable_cashflows else {}),"funding",hide_index=True)
+    with tabs[1]:
         st.markdown("#### Metriche")
         st.caption(RANK_LEGEND)
         all_metrics={n:r.metrics for n,r in results.items()}
@@ -1063,7 +1123,7 @@ with st.container(key=result_key("results")):
         recovery_groups=["completed" if v>0 else None for v in numbers[recovery_label]]
         render_table(ranked_table(metric_table(all_metrics,METRICS),numbers,directions,{recovery_label:recovery_groups}),"metrics")
         st.caption("CAGR e drawdown su indice TWR al netto dei flussi contabili; XIRR considera importi e date dei flussi effettivi. Capitale e guadagno si evidenziano solo con flussi identici; importi versati, conteggi e recuperi non conclusi non ricevono una classifica di durata conclusa.")
-        render_details("Sintesi")
+        render_details("Sintesi","Metriche")
         if benches:
             st.markdown("#### Confronto con benchmark")
             rows=run["comparison_rows"]
@@ -1081,20 +1141,6 @@ with st.container(key=result_key("results")):
                     st.markdown("**"+n+"**")
                     for kind in ("pro","contro","note"):
                         for t in item[kind]: st.write(f"{kind.capitalize()}: {t}")
-    with tabs[1]:
-        st.markdown("#### Evoluzione del capitale PAC / PIC")
-        f=chart(results,"value","EUR",benchmarks=benches)
-        # Group identical contribution paths. Every unequal schedule has its own dotted line.
-        groups={}
-        for i,(n,r) in enumerate(list(results.items())+[(f"Benchmark · {bn}",br) for bn,br in benches.items()]):
-            key=tuple(r.path.contributed)
-            if key not in groups: groups[key]=[n,r,i]
-        for n,r,i in groups.values():
-            color=COLORS[i] if i<len(results) else BENCH_COLORS[i-len(results)]
-            f.add_scatter(x=r.path.index,y=r.path.contributed,mode="lines",
-                          name="Capitale versato" if len(groups)==1 else f"Versato · {n}",
-                          line=dict(color="#999999" if len(groups)==1 else color,dash="dot"))
-        render_time_plot(f,"capital_pac")
         st.markdown("#### Indice TWR (base 100)")
         render_time_plot(chart(results,"index","Indice",benchmarks=benches),"twr_index")
         st.markdown("#### Drawdown (chiusure mensili)")
@@ -1116,7 +1162,7 @@ with st.container(key=result_key("results")):
         fig.update_layout(xaxis_title="Volatilità annua (%)",yaxis_title="CAGR TWR (%)",height=380)
         render_plot(fig,"risk_return")
         st.caption("Diamanti: portafogli non dominati tra quelli inseriti. Non è una frontiera ottimizzata né una raccomandazione.")
-        render_details("Rendimenti e rischio")
+        render_details("Rendimenti e rischio","Grafici di rendimento e rischio")
     with tabs[2]:
         diag={**results,**{f"Benchmark · {n}":r for n,r in benches.items()}}
         selected=st.selectbox("Portafoglio da analizzare",list(diag),key=result_key("diag_selection"))
